@@ -50,6 +50,6 @@ if h not in A33:
     sys.exit("ga36-card: script.bin %s is not a GA36-MB A33 board ZyperOS knows" % h)
 print("ga36-card: the stock card is a %s" % A33[h])
 PY
-cp --sparse=always "$IMAGE" "$OUT"
+cp "$IMAGE" "$OUT"
 dd if="$STOCK" of="$OUT" bs=512 skip=1 seek=1 count=$((END - 1)) conv=notrunc 2>/dev/null
 echo "ga36-card: $OUT, the stock boot loader in, ready to write to a card at sector 0"
