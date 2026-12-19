@@ -24,10 +24,16 @@
  * conservative start on this codec, not a measurement.
  *
  * Lima has OpenGL ES 2.0 alone: a GPU path that asks for ES 3 finds no
- * context here (the profile's gpu_shaders and gpu_frames are off). */
+ * context here (the profile's gpu_shaders and gpu_frames are off).
+ *
+ * Its playback route (RK_AUDIO_ROUTE, ZyperOS's src/device/ga36_route.h):
+ * the A33 codec comes up with the DAC, the output mixers and the headphone
+ * amplifier switched off, and the speaker hangs off that amplifier. Written
+ * once after the mixer opens, the same as the launcher's. */
 #define RK_PORT          "ga36"
 #include "../../src/device/ga36_input.h"
 #include "../../src/device/ga36_gpu.h"
+#include "../../src/device/ga36_route.h"
 #define RK_KEYS          GA36_KEYS
 #define RK_STICKS        1
 #define RK_STICK_DEAD    GA36_STICK_DEAD
@@ -54,5 +60,43 @@
 #define RK_HUD_ZONE_A    "cpu-thermal"
 #define RK_HUD_ZONE_B    "cpu-thermal"
 #define RK_HUD_BATTERY   "/sys/class/power_supply/axp20x-battery/capacity"
+#define RK_AUDIO_ROUTE() ga36_audio_route()
+static void ga36_audio_route(void);
 
 #include "pixel2.c"
+
+/* An enumerated control's items, both channels: ctl_io fills the value
+ * union's integer member, which only lines up with the enumerated one where
+ * long and unsigned int are the same size, so this writes the member the
+ * kernel reads for an enumerated control. */
+static void ctl_enum_write(const char *name, unsigned int item)
+{
+	struct dm_ctl_elem_value v;
+
+	if (g_mixer_fd < 0) return;
+	memset(&v, 0, sizeof v);
+	v.id.iface = 2;                                 /* SNDRV_CTL_ELEM_IFACE_MIXER */
+	snprintf((char *)v.id.name, sizeof v.id.name, "%s", name);
+	v.value.enumerated.item[0] = item;
+	v.value.enumerated.item[1] = item;
+	if (ioctl(g_mixer_fd, DM_CTL_ELEM_WRITE, &v) < 0)
+		port_logf(DIATOM_LOG_WARN, RK_PORT ": mixer rejected '%s' = item %u",
+		          name, item);
+}
+
+/* The A33 codec's route, from the DAC to the headphone amplifier the
+ * speaker hangs off; a rejection is logged and the rest is still written */
+static void ga36_audio_route(void)
+{
+	long v;
+
+	v = GA36_ROUTE_AIF1_DAC_EN;
+	ctl_io(GA36_ROUTE_AIF1_DAC_CTL, &v, 1);
+	v = GA36_ROUTE_MIXER_DAC_EN;
+	ctl_io(GA36_ROUTE_MIXER_DAC_CTL, &v, 1);
+	ctl_enum_write(GA36_ROUTE_HP_SOURCE_CTL, GA36_ROUTE_HP_SOURCE_MIXER);
+	v = GA36_ROUTE_HP_SWITCH_EN;
+	ctl_io(GA36_ROUTE_HP_SWITCH_CTL, &v, 1);
+	v = GA36_ROUTE_SPEAKER_EN;
+	ctl_io(GA36_ROUTE_SPEAKER_CTL, &v, 1);
+}

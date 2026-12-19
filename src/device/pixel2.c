@@ -1645,6 +1645,12 @@ void plat_settings_init(void)
 
 	mixer_fd = open("/dev/snd/controlC0", O_RDWR | O_CLOEXEC);
 	if (mixer_fd < 0) fprintf(stderr, "settings: no /dev/snd/controlC0\n");
+#ifdef RK_AUDIO_ROUTE
+	/* A board whose codec comes up with its output path switched off (the
+	 * GA36-MB's A33) defines RK_AUDIO_ROUTE: called once, here, before any
+	 * level is written, as Diatom's port/pixel2.c does. Nothing else has it. */
+	RK_AUDIO_ROUTE();
+#endif
 	jack_open();
 
 	/* The player's last choice wins, as on the Brick; failing that, whatever
