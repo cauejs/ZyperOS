@@ -73,11 +73,20 @@ gambatte|libretro/gambatte-libretro|77f2567d718b8973d02caa2daa8dce4953faf811|.|u
 prboom|libretro/libretro-prboom|4849268e7342494193f2bbf2d0128a751cf58da7|.|classic_armv7_a7|a0263b5eb7ca6b1554cacbe13994c5c012dc163d9dce8cd1cf86d41f70a06bef|
 '
 
+# The cross compiler's image is linux/amd64 on every host (an Apple
+# silicon Mac runs it through Rosetta or QEMU), as mk/build-dsperate.sh's
+# is: Ubuntu's cross GCC for amd64 is the one the sha256s here were made
+# with, and another host's build of it need not make the same bytes
+XPLAT=linux/amd64
+# sha256 FILE: its sha256, with sha256sum or macOS's shasum
+sha256() {
+	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
 command -v docker >/dev/null || { echo "need docker" >&2; exit 1; }
 command -v git    >/dev/null || { echo "need git" >&2; exit 1; }
 command -v curl   >/dev/null || { echo "need curl" >&2; exit 1; }
 command -v unzip  >/dev/null || { echo "need unzip" >&2; exit 1; }
-docker build -q -f "$ROOT/mk/armhf-cores.Dockerfile" -t zyperos-armhf-cores "$ROOT/mk" >/dev/null
+docker build --platform $XPLAT -q -f "$ROOT/mk/armhf-cores.Dockerfile" -t zyperos-armhf-cores "$ROOT/mk" >/dev/null
 mkdir -p "$WORK" "$VENDOR/cores"
 
 # want NAME: NAME is to be built (every core when none were named)
@@ -90,7 +99,7 @@ want() {
 # finish NAME SO SHA256 WHAT [PATCHED]: SO against the sha256 pinned here
 # ("-": none yet), then into place, stamped when patches of ours are in it
 finish() {
-	got=$(sha256sum "$2" | cut -d' ' -f1)
+	got=$(sha256 "$2")
 	if [ "$3" != - ] && [ "$got" != "$3" ]; then
 		echo "!! $1 sha256 $got, expected $3" >&2
 		echo "  The toolchain image or the source changed. Verify the core, then" >&2
@@ -123,7 +132,7 @@ CHECK='X=arm-linux-gnueabihf-
 # linux/arm/v7 container
 BASE=ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 mkdir -p "$WORK/load"
-docker run --rm -v "$ROOT:/r:ro" -v "$WORK/load:/out" zyperos-armhf-cores \
+docker run --rm --platform $XPLAT -v "$ROOT:/r:ro" -v "$WORK/load:/out" zyperos-armhf-cores \
 	arm-linux-gnueabihf-gcc -std=gnu11 -O1 -Wall -Wextra -Werror -I/r/diatom/src \
 	-o /out/core-load-check /r/tools/core-load-check.c -ldl
 
@@ -150,7 +159,7 @@ echo "$CORES" | while IFS='|' read -r name repo pin dir platform sha args; do
 	# The commit as the core's version, as the buildbot's builds have it:
 	# the image has no git for the Makefiles to ask
 	args="GIT_VERSION=$(echo "$pin" | cut -c1-7) $args"
-	docker run --rm -v "$src:/src" -w "/src/$dir" -e NAME="$name" -e P="$platform" -e ARGS="$args" -e CHECK="$CHECK" \
+	docker run --rm --platform $XPLAT -v "$src:/src" -w "/src/$dir" -e NAME="$name" -e P="$platform" -e ARGS="$args" -e CHECK="$CHECK" \
 		zyperos-armhf-cores bash -c '
 set -e
 X=arm-linux-gnueabihf-
@@ -216,9 +225,9 @@ if want mgba; then
 		git -C "$src" fetch -q --depth 2 up "${fix%%:*}"
 		git -C "$src" show "${fix%%:*}" -- "${fix#*:}" | git -C "$src" apply
 	done
-	sed -i 's/^project(mGBA)$/project(mGBA C)/' "$src/CMakeLists.txt"
+	perl -pi -e 's/^project\(mGBA\)$/project(mGBA C)/' "$src/CMakeLists.txt"
 	grep -q '^project(mGBA C)$' "$src/CMakeLists.txt"
-	docker run --rm -v "$src:/src" -v "$TC:/tc.cmake:ro" -e CHECK="$CHECK" zyperos-armhf-cores bash -c '
+	docker run --rm --platform $XPLAT -v "$src:/src" -v "$TC:/tc.cmake:ro" -e CHECK="$CHECK" zyperos-armhf-cores bash -c '
 set -e
 cmake -S /src -B /src/bl -DCMAKE_TOOLCHAIN_FILE=/tc.cmake -DBUILD_LIBRETRO=ON -DSKIP_LIBRARY=ON \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-U_TIME_BITS -D_FORTIFY_SOURCE=2 -fstack-protector-strong -O2" \
@@ -246,7 +255,7 @@ if want fake08; then
 	git -C "$src" submodule update -q --init --recursive
 	for p in "$ROOT/mk/patches/fake08-"*.patch; do git -C "$src" apply "$p"; done
 	H="-D_FORTIFY_SOURCE=2 -fstack-protector-strong"
-	docker run --rm -v "$src:/src" -w /src/platform/libretro -e CHECK="$CHECK" \
+	docker run --rm --platform $XPLAT -v "$src:/src" -w /src/platform/libretro -e CHECK="$CHECK" \
 		-e SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)" -e CFLAGS="$H" -e CXXFLAGS="$H" \
 		-e A7="$A7" zyperos-armhf-cores bash -c '
 set -e
@@ -273,7 +282,7 @@ if want tic80; then
 		vendor/pocketpy vendor/quickjs vendor/squirrel vendor/wasm3 vendor/wren \
 		vendor/yuescript vendor/zip vendor/zlib
 	git -C "$src" apply "$ROOT/mk/patches/tic80-no-state.patch"
-	docker run --rm -v "$src:/src" -v "$TC:/tc.cmake:ro" -e CHECK="$CHECK" \
+	docker run --rm --platform $XPLAT -v "$src:/src" -v "$TC:/tc.cmake:ro" -e CHECK="$CHECK" \
 		-e SOURCE_DATE_EPOCH=1793124592 zyperos-armhf-cores bash -c '
 set -e
 mkdir -p /tmp/b && cd /tmp/b
@@ -313,7 +322,7 @@ if want dsperate; then
 	done
 	# The wrapper's fixes to DSperate (its build.sh applies them there)
 	for p in "$src"/patches/*.patch; do git -C "$src/DSperate" apply "$p"; done
-	docker run --rm -v "$src:/w" -e CHECK="$CHECK" zyperos-armhf-cores bash -c '
+	docker run --rm --platform $XPLAT -v "$src:/w" -e CHECK="$CHECK" zyperos-armhf-cores bash -c '
 set -e
 O=/w/build-armhf; rm -rf $O; mkdir -p $O
 T=/w/DSperate/cmake/arm-linux-gnueabihf.cmake
@@ -346,13 +355,13 @@ if want scummvm; then
 	patch -s -p1 -d "$deps/libretro-common" < "$ROOT/mk/patches/armhf/libco-armeabi-vfp.patch"
 	# The libco it is built with keeps d8-d15 across co_switch, run on armhf
 	# (tools/libco-armhf-check.c; 879c8d5's own file loses all eight)
-	docker run --rm -v "$ROOT:/r:ro" -v "$deps/libretro-common:/lc:ro" -v "$WORK/load:/out" \
+	docker run --rm --platform $XPLAT -v "$ROOT:/r:ro" -v "$deps/libretro-common:/lc:ro" -v "$WORK/load:/out" \
 		zyperos-armhf-cores arm-linux-gnueabihf-gcc -O2 $A7 -I/lc/include \
 		-o /out/libco-armhf-check /r/tools/libco-armhf-check.c /lc/libco/armeabi.c
 	docker run --rm --platform linux/arm/v7 -v "$WORK/load:/w:ro" "$BASE" /w/libco-armhf-check ||
 		{ echo "!! scummvm's libco loses d8-d15 across co_switch" >&2; exit 1; }
 	rm -rf "$WORK/scummvm-out"; mkdir -p "$WORK/scummvm-out"
-	docker run --rm -v "$src:/src-ro:ro" -v "$WORK/scummvm-out:/out" -e CHECK="$CHECK" -e A7="$A7" \
+	docker run --rm --platform $XPLAT -v "$src:/src-ro:ro" -v "$WORK/scummvm-out:/out" -e CHECK="$CHECK" -e A7="$A7" \
 		zyperos-armhf-cores bash -c '
 set -e
 # Copied, as mk/build-scummvm.sh does: configure_engines.sh edits in place
@@ -372,7 +381,7 @@ cp $so scummvm.zip /out/
 	( cd "$WORK/scummvm-data" && unzip -q "$WORK/scummvm-out/scummvm.zip" )
 	want_data=$(sed -n 's/^DATA_SHA=//p' "$ROOT/mk/build-scummvm.sh")
 	got_data=$(cd "$WORK/scummvm-data/scummvm" && find . -type f | LC_ALL=C sort |
-		while IFS= read -r f; do sha256sum "$f"; done | sha256sum | cut -d' ' -f1)
+		while IFS= read -r f; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done > "$WORK/tree.sums"; sha256 "$WORK/tree.sums")
 	[ "$got_data" = "$want_data" ] ||
 		{ echo "!! scummvm data sha256 $got_data, expected $want_data" >&2; exit 1; }
 	finish scummvm "$WORK/scummvm-out/scummvm_libretro.so" f35ff527ee4890f3057ed208cfe5949fbc3910457c8a7539e8cf6c94ace506a4 v2026.4.0 1
@@ -392,12 +401,12 @@ fi
 # built in (below).
 get() { # FILE URL SHA256: a download, checked
 	[ -f "$WORK/$1" ] || curl -sSfL -o "$WORK/$1" "$2"
-	got=$(sha256sum "$WORK/$1" | cut -d' ' -f1)
+	got=$(sha256 "$WORK/$1")
 	[ "$got" = "$3" ] || { echo "!! $1 sha256 $got, expected $3" >&2; exit 1; }
 }
 tree_sha() {
 	( cd "$1" && find . -type f | LC_ALL=C sort |
-	  while IFS= read -r f; do sha256sum "$f"; done | sha256sum | cut -d' ' -f1 )
+	  while IFS= read -r f; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done > "$WORK/tree.sums"; sha256 "$WORK/tree.sums" )
 }
 if want freej2me_plus; then
 	j2=$ROOT/mk/build-freej2me.sh
@@ -420,7 +429,7 @@ if want freej2me_plus; then
 		'allfonts.latin-1=DejaVu Sans' \
 		'sequence.allfonts=latin-1' \
 		'filename.DejaVu_Sans=$JRE_LIB_FONTS/DejaVuSans.ttf' > "$WORK/fonts/fontconfig.properties"
-	docker run --rm -v "$src:/src" -w /src -e CHECK="$CHECK" -e A7="$A7" zyperos-armhf-cores bash -c '
+	docker run --rm --platform $XPLAT -v "$src:/src" -w /src -e CHECK="$CHECK" -e A7="$A7" zyperos-armhf-cores bash -c '
 set -e
 X=arm-linux-gnueabihf-
 make -C src/libretro -j$(nproc) platform=unix CC="${X}gcc $A7" CXX="${X}g++ $A7" > /tmp/core.log 2>&1 \
@@ -491,7 +500,7 @@ $R/bin/java -version 2>&1 | head -1'
 	# JAR_SHA once its manifest names the JDK that one was built with
 	# (Created-By, the only line Ant writes from the JDK)
 	cp -R "$WORK/j2check/jar" "$WORK/j2check/jar-as-temurin"
-	sed -i 's/^Created-By: .*/Created-By: 21.0.13+9-LTS (Eclipse Adoptium)\r/' \
+	perl -pi -e 's/^Created-By: .*/Created-By: 21.0.13+9-LTS (Eclipse Adoptium)\r/' \
 		"$WORK/j2check/jar-as-temurin/META-INF/MANIFEST.MF"
 	as_temurin=$(tree_sha "$WORK/j2check/jar-as-temurin")
 	[ "$as_temurin" = "$(val JAR_SHA)" ] ||
