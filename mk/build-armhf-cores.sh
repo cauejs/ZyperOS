@@ -44,10 +44,10 @@ ONLY=" $* "
 # name | repository | commit | folder the Makefile is in | platform |
 # core sha256 | make arguments
 CORES='
-fceumm|libretro/libretro-fceumm|236ccdfc911e84c60fea6b9d0699c2d440a8de14|.|classic_armv7_a7|164e9850f6e60d5abfdfa21725a2fc906006adc56ee4abb69a226f594f7066e9|-f Makefile.libretro
+fceumm|libretro/libretro-fceumm|236ccdfc911e84c60fea6b9d0699c2d440a8de14|.|classic_armv7_a7|08a6de26a67d46fa12ed7eaefb79b485940a6bbf34b3f356f7f728fc1ac47eca|-f Makefile.libretro
 mednafen_pce_fast|libretro/beetle-pce-fast-libretro|bebe2b13a840fbfd45cb501f5cd0efe01bdb1735|.|classic_armv7_a7|9ecce09ad232423df2f31474756965a7a94a5aaab1f959af41957e0c6910f92d|
-mednafen_ngp|libretro/beetle-ngp-libretro|a50d5ac288a81f2104ddf43195a4efdd15c72227|.|classic_armv7_a7|0045865942ce572daf5d953d32a9aabc4ef57406f75a50c2d4719a2221519f80|
-pcsx_rearmed|libretro/pcsx_rearmed|7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e|.|classic_armv7_a7|08ebd48be7795bc516c7a9d268659a4cb16f8c026b20c1faa00ed76477035f8b|-f Makefile.libretro
+mednafen_ngp|libretro/beetle-ngp-libretro|a50d5ac288a81f2104ddf43195a4efdd15c72227|.|classic_armv7_a7|af11cd73eb98186b783cfa66e17869da374d1e3582b56f2265b342f6fa28d507|
+pcsx_rearmed|libretro/pcsx_rearmed|7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e|.|classic_armv7_a7|0ccd3c12f13b4952d712bda61e335b3aa184d393877be33d1d3da605affb6e68|-f Makefile.libretro
 snes9x2010|libretro/snes9x2010|fe690dd321fa5a46b5234a2bde089d2518c62b0e|.|unix|be2fdf8ce6bfac96413cf73976a324e25bbd8fd90b45de6bfd0f1a661155164d|LIBM=-lm
 snes9x|libretro/snes9x|204ea1c0b851f960cbf223075eb1c25641cb483c|libretro|classic_armv7_a7|d49e9e98a8d83c9fadbe231ca1b4eb2b68e9660500d2c4eae1869975f20f42da|
 mednafen_supergrafx|libretro/beetle-supergrafx-libretro|9c11dcd213a79d57d2c86313971631af801f2cdc|.|classic_armv7_a7|c1a23c5aacf3ffe5f8cc8638e54193fa9ac283b5ec7abbd0eb98eb377e706eec|
@@ -159,7 +159,11 @@ echo "$CORES" | while IFS='|' read -r name repo pin dir platform sha args; do
 	# The commit as the core's version, as the buildbot's builds have it:
 	# the image has no git for the Makefiles to ask
 	args="GIT_VERSION=$(echo "$pin" | cut -c1-7) $args"
+	# The commit's date as the build's, as fake08's below: a core that
+	# prints __DATE__ and __TIME__ (PCSX ReARMed's "Build time") would
+	# otherwise change at every build and never meet its sha256
 	docker run --rm --platform $XPLAT -v "$src:/src" -w "/src/$dir" -e NAME="$name" -e P="$platform" -e ARGS="$args" -e CHECK="$CHECK" \
+		-e SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)" \
 		zyperos-armhf-cores bash -c '
 set -e
 X=arm-linux-gnueabihf-
