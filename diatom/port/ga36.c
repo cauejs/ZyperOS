@@ -103,4 +103,7 @@ static void ga36_audio_route(void)
 	ctl_io(GA36_ROUTE_HP_SWITCH_CTL, &v, 1);
 	v = GA36_ROUTE_SPEAKER_EN;
 	ctl_io(GA36_ROUTE_SPEAKER_CTL, &v, 1);
+	v = GA36_ROUTE_VOL_0DB;
+	ctl_io(GA36_ROUTE_AIF1_VOL_CTL, &v, 1);
+	ctl_io(GA36_ROUTE_DAC_VOL_CTL, &v, 1);
 }

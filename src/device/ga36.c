@@ -67,6 +67,8 @@ static void ga36_audio_route(void)
 	ctl_write_enum(GA36_ROUTE_HP_SOURCE_CTL, GA36_ROUTE_HP_SOURCE_MIXER);
 	ctl_write(GA36_ROUTE_HP_SWITCH_CTL, GA36_ROUTE_HP_SWITCH_EN);
 	ctl_write(GA36_ROUTE_SPEAKER_CTL, GA36_ROUTE_SPEAKER_EN);
+	ctl_write(GA36_ROUTE_AIF1_VOL_CTL, GA36_ROUTE_VOL_0DB);
+	ctl_write(GA36_ROUTE_DAC_VOL_CTL, GA36_ROUTE_VOL_0DB);
 	ga36_audio_state("the route written");
 }
 

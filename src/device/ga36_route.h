@@ -22,9 +22,25 @@
  * restored by its S40alsa, and its audio-output.sh for the speaker pin):
  * both AIF1 slot 0 channels into the DAC, the DAC into both output mixers,
  * the headphone amplifier unmuted and fed from those mixers, the speaker pin
- * connected. Its asound.state also raises "AIF1 DA0 Playback Volume" to 179;
- * that stays at its reset 0 dB here, since ZyperOS's level windows
+ * connected.
+ *
+ * And the two digital volumes in front of the DAC, "AIF1 DA0 Playback
+ * Volume" (AIF1_VOL_CTRL3, 0x50) and "DAC Playback Volume" (DAC_VOL_CTRL,
+ * 0x124): the chip resets them to 0xA0, 0 dB, but the driver's register
+ * cache is REGCACHE_FLAT with no defaults (sun8i_codec_regmap_config; the
+ * kernel says "using zero-initialized flat cache" at probe), and the
+ * codec's runtime resume, before each playback, writes that cache back to
+ * the chip (regcache_mark_dirty at suspend, regcache_sync at resume). A
+ * register no one has written is written 0, which on these two is the
+ * TLV's mute step (sun8i_codec_vol_scale: -120 dB, mute at 0). The first
+ * unit showed it: with the whole DAPM path on, PH9 high and the playback
+ * route as above, both read 0 and nothing was heard (2026-12-19).
+ * goodluckOS's asound.state writes them (179 and 125); written here to the
+ * chip's own reset, 160 (0 dB), since ZyperOS's level windows
  * (ga36_levels.h) are in dB from 0 dB on "Headphone Playback Volume". */
+#define GA36_ROUTE_AIF1_VOL_CTL   "AIF1 DA0 Playback Volume"
+#define GA36_ROUTE_DAC_VOL_CTL    "DAC Playback Volume"
+#define GA36_ROUTE_VOL_0DB        160
 #define GA36_ROUTE_AIF1_DAC_CTL   "AIF1 Slot 0 Digital DAC Playback Switch"
 #define GA36_ROUTE_AIF1_DAC_EN    1
 #define GA36_ROUTE_MIXER_DAC_CTL  "DAC Playback Switch"
