@@ -1216,6 +1216,9 @@ static void handheld_box_report(void)
 {
 	int tab = 0, tour = 0, bad = 0;
 
+	/* A handheld with no drawing of its own yet: nothing in a box to
+	 * measure, and the Controls tab shows none (ctlscr_side) */
+	if (!plat_profile()->model) fprintf(stderr, "handheld-box: no drawing of its own\n");
 	if (strcmp(shot_handheld_box, "tour")) bad += ctlscr_box_check(&tab);
 	if (strcmp(shot_handheld_box, "tab")) bad += tourdev_box_check(plat_profile()->model, &tour);
 	fprintf(stderr, "handheld-box: %d poses of the Controls tab and %d of the tutorial measured, "

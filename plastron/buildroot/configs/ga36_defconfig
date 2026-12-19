@@ -1,0 +1,88 @@
+# The GA36-MB (Allwinner A33, an "R36" clone), a test card (ZyperOS's
+# docs/devices/ga36.md): the RG35XX SP's system (configs/rg35xxsp_defconfig,
+# whose comments say why each line is there) on the A33's four Cortex-A7s,
+# 32-bit, with its own kernel, device trees and card. ZyperOS goes on top:
+# board/zyperos/zyperos.config and board/ga36/ga36.config, merged in by
+# scripts/build.sh (FLAVOR=ga36, make ga36).
+BR2_PLASTRON_DEVICE="ga36"
+
+# CPU and toolchain: the A33's Cortex-A7, ARMv7-A with NEON and VFPv4, the
+# hard-float ABI. glibc, as on every ZyperOS system. time_t 64 bits: a new
+# system, with nothing built against the old 32-bit ABI to run
+BR2_arm=y
+BR2_cortex_a7=y
+BR2_ARM_EABIHF=y
+BR2_ARM_FPU_NEON_VFPV4=y
+BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
+BR2_TOOLCHAIN_BUILDROOT_CXX=y
+BR2_GCC_VERSION_15_X=y
+BR2_KERNEL_HEADERS_6_19=y
+BR2_TIME_BITS_64=y
+
+# System: busybox init, devtmpfs, no udev
+BR2_TARGET_GENERIC_HOSTNAME="ga36"
+BR2_TARGET_GENERIC_ISSUE="ga36"
+BR2_INIT_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_PX2_PATH)/board/rg35xxsp/busybox.fragment"
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_PX2_PATH)/board/px2/rootfs-overlay"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_PX2_PATH)/board/px2/post-build.sh"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_PX2_PATH)/board/ga36/post-image.sh"
+
+# Kernel: kernel.org 7.2.9, the release goodluckOS boots this board on, with
+# mainline's sunxi_defconfig, the board's fragment and patches (its panel and
+# gamepad drivers, goodluckOS's) and device trees (board/ga36/dts). Its whole
+# config is mainline's sunxi_defconfig with the fragment over it
+# (board/ga36/linux-ga36.config says how it is made), so the checks that
+# read a kernel option read it as on every board
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="7.2.9"
+BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_PX2_PATH)/board/ga36/patches/linux"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_PX2_PATH)/board/ga36/linux-ga36.config"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_PX2_PATH)/board/ga36/linux-ga36.fragment"
+BR2_LINUX_KERNEL_ZIMAGE=y
+BR2_LINUX_KERNEL_DTS_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="allwinner/sun8i-a33-ga36-panel1-zyperos allwinner/sun8i-a33-ga36-panel2-zyperos"
+BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
+
+# Access over the USB cable
+BR2_PACKAGE_DROPBEAR=y
+# The initramfs's rootswitch (package/rg35xxsp-rootswitch), which mounts the
+# root the kernel's line names
+BR2_PACKAGE_RG35XXSP_ROOTSWITCH=y
+
+# Images: the card (board/ga36/genimage.cfg)
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_GENIMAGE=y
+BR2_PACKAGE_HOST_MTOOLS=y
+
+# The display and its GPU: Mesa's Lima for the Mali-400 MP2
+# (package/mesa3d-px2's Lima option), SDL2 straight to the display
+BR2_PACKAGE_LIBDRM=y
+BR2_PACKAGE_MESA3D_PX2=y
+BR2_PACKAGE_MESA3D_PX2_LIMA=y
+BR2_PACKAGE_LIBGLVND=y
+BR2_PACKAGE_SDL2=y
+BR2_PACKAGE_SDL2_KMSDRM=y
+BR2_PACKAGE_SDL2_OPENGLES=y
+
+BR2_PACKAGE_POWERKEY=y
+BR2_PACKAGE_ZYPEROS_EQ=y
+BR2_PACKAGE_USBROLE=y
+BR2_PACKAGE_USBDRIVE=y
+BR2_PACKAGE_HWDOG=y
+BR2_PACKAGE_ALSA_LIB=y
+BR2_TARGET_TZ_INFO=y
+
+# The data partition (board/px2's etc/init.d/datapart)
+BR2_PACKAGE_UTIL_LINUX=y
+BR2_PACKAGE_UTIL_LINUX_BINARIES=y
+BR2_PACKAGE_UTIL_LINUX_PARTX=y
+BR2_PACKAGE_EXFATPROGS=y
+
+# The root read-only, squashfs with LZ4, as on the RG35XX SP
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_LZ4=y
+BR2_TARGET_ROOTFS_SQUASHFS_BS_256K=y

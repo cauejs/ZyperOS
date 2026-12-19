@@ -437,6 +437,27 @@ Diatom's.
   2025 lcdyk) and ROCKNIX's `rk3326-batlexp-g350.dts`.
   `board/g350/overlays/README` lists both panels.
 
+## GA36-MB (a start, no release image)
+
+- **Linux** 7.2.9 (GPL-2.0), https://kernel.org, with files from
+  **goodluckOS** (https://github.com/CodeZombie/goodluckOS, GPL-2.0) at
+  commit `b0ced460d6145b75c11cf87cfa79f0fdd10eb88f`: its patches
+  `0001` (musb gadget) and `0005` (AXP20x BSP boot flag) as published, and
+  its panel driver (`kernel/drivers/jd9366-ga36mbv1-2.c`, GPL-2.0) and
+  gamepad driver (`kernel/drivers/ga36mb-gamepad.c`, GPL) put into the tree
+  by plastron's `0100-drivers-the-GA36-MB-panel-and-gamepad.patch`.
+  `buildroot/board/ga36/patches/linux` holds the three.
+- **The device trees**, `buildroot/board/ga36/dts/ga36mb.dtsi`,
+  `ga36mb-a33.dtsi`, `panel-1.dtsi` and `panel-2.dtsi`, goodluckOS's at the
+  same commit, unchanged (GPL-2.0, as goodluckOS is), and plastron's two
+  `sun8i-a33-ga36-panel{1,2}-zyperos.dts` over them. The dts README says
+  which file is which.
+- **No boot loader is committed or built.** The GA36-MB starts from
+  Allwinner's boot0 and BSP U-Boot on its own stock card, as goodluckOS
+  does: `scripts/ga36-card.sh` copies them from the owner's own card into
+  the image, on the owner's computer. They are never part of this
+  repository or of a release.
+
 ## Files in this repository that aren't plastron's
 
 ```
@@ -508,6 +529,15 @@ Diatom's.
                    TF-A's BL31 (BSD-3-Clause) and our U-Boot (GPL-2.0+),
                    both built from source, in the one file genimage writes
                    (scripts/build-rg35xxsp-bootloader.sh pins both commits).
+
+  buildroot/board/ga36/patches/linux/
+                   Patches to the Linux kernel: goodluckOS's GA36-MB
+                   patches and drivers as published, and our own.
+                   GPL-2.0, as the kernel is.
+
+  buildroot/board/ga36/dts/
+                   The GA36-MB device trees: goodluckOS's, unchanged
+                   (GPL-2.0), and our own two over them.
 
   scripts/fetch-rg35xxsp-panels.sh
                    Fetches the SP's two ROCKNIX panel descriptors at build

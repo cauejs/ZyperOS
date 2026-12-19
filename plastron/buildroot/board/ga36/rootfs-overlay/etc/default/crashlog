@@ -1,0 +1,3 @@
+# plastron's /usr/sbin/crashlog on ZyperOS for the GA36-MB: its own folder,
+# which its launcher's Download logs packs.
+CRASH_DIR=/mnt/SDCARD/.userdata/ga36/logs

@@ -36,6 +36,18 @@ config BR2_PACKAGE_MESA3D_PX2
 
 if BR2_PACKAGE_MESA3D_PX2
 
+config BR2_PACKAGE_MESA3D_PX2_LIMA
+	bool "Lima in place of Panfrost, for a Mali-400 or Mali-450"
+	help
+	  Mesa's Lima driver for the Utgard Malis (the Mali-400 MP2 of
+	  the GA36-MB's Allwinner A33), in place of Panfrost, which
+	  drives the Midgard and Bifrost ones only. kmsro pairs it with
+	  the A33's sun4i-drm display, as it pairs Panfrost with the
+	  Rockchip one. Lima has OpenGL ES 2.0 and desktop OpenGL 2.1;
+	  no ES 3. It needs none of Panfrost's precompiled GPU kernels,
+	  so the build machine's compilers (host-mesa3d-px2, and the
+	  host LLVM and clang under them) are not built.
+
 config BR2_PACKAGE_MESA3D_PX2_LLVMPIPE
 	bool "llvmpipe, for a display with no GPU"
 	depends on BR2_PACKAGE_LLVM_ARCH_SUPPORTS

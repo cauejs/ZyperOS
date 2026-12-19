@@ -489,6 +489,49 @@ static void rg35xxsp(void)
 	   !rg35xxsp_cable_attached(1, -1),
 	   "rg35xxsp: a cable is usb0's carrier and the AXP717's VBUS; a charger or no cable is no link");
 }
+/* The GA36-MB (Allwinner A33): an R36S clone in the R36S's body on a board of
+ * its own, its controls as goodluckOS's gamepad driver sends them (the cap
+ * printed A on BTN_SOUTH, as on the Pixel 2), no drawing of its own yet */
+static void ga36(void)
+{
+	const device_profile *p = &device_profile_ga36;
+	const dev_button *menu = dev_button_of(p, IN_MENU);
+
+	ck(!strcmp(p->id, "ga36") && !strcmp(p->name, "GA36-MB") &&
+	   !strcmp(p->userdata, "ga36") && !strcmp(p->boot_label, "GA36BOOT"),
+	   "ga36: its id, its name, its folder and boot label");
+	ck(p->screen.panel_w == 640 && p->screen.panel_h == 480 && p->screen.turn == 0 &&
+	   p->screen.aspect_w == 4 && p->screen.aspect_h == 3 &&
+	   near(p->screen.active_w_mm, 70.0f) && near(p->screen.active_h_mm, 52.5f),
+	   "ga36: script.bin's 640x480 panel, not turned, the R36S's 70 x 52.5 mm of glass");
+	ck(p->usb_5v && !strcmp(p->usb_5v, "usb0-vbus"),
+	   "ga36: its port's 5 V is the AXP223's DRIVEVBUS, usb0-vbus");
+	ck(p->chords.bright == DEV_BRIGHT_MENU_VOL && !p->chords.menu_on_release &&
+	   !p->chords.lr2_taps && p->chords.home_chord && !p->chords.battery_chord &&
+	   p->chords.stick_dpad,
+	   "ga36: brightness on FN+VOL, FN on press, Home, no taps or battery lights, the left stick as the d-pad");
+	ck(!p->model && !p->model_borrowed && !p->bluetooth && !p->gpu_shaders && !p->gpu_frames &&
+	   p->speaker_mono && !p->rumble && !p->player2 && !p->usb_shared_port && p->wifi == DEV_WIFI_NONE,
+	   "ga36: no drawing yet, no Bluetooth, no GPU paths on Lima's ES 2.0, one speaker, no motor, "
+	   "no Player 2, a port of its own and no Wi-Fi");
+	ck(!p->fn_switch && !p->screen_colors && p->batt_empty_mv == 0 && p->card_slots == 1,
+	   "ga36: no mute switch, no Screen Colors (no gamma table in sun4i-drm), no empty voltage "
+	   "until its cutoff is measured, one slot read");
+	ck(menu && !strcmp(menu->label, "FN") && menu->cap == DEV_CAP_ROUND,
+	   "ga36: MENU is FN on a round key, as on the R36S");
+	ck(dev_button_of_code(&p->input, EVC_BTN_SOUTH) == IN_ACCEPT &&
+	   dev_button_of_code(&p->input, EVC_BTN_EAST) == IN_BACK &&
+	   dev_button_of_code(&p->input, EVC_BTN_NORTH) == IN_X &&
+	   dev_button_of_code(&p->input, EVC_BTN_WEST) == IN_Y,
+	   "ga36: A on BTN_SOUTH, B on BTN_EAST, X on BTN_NORTH and Y on BTN_WEST (the driver's BTN_A..BTN_Y)");
+	ck(dev_button_of_code(&p->input, EVC_BTN_MODE) == IN_MENU &&
+	   dev_button_of_code(&p->input, EVC_BTN_THUMBL) == IN_L3 &&
+	   dev_button_of_code(&p->input, EVC_BTN_THUMBR) == IN_R3 &&
+	   p->input.stick[DEV_STICK_L].present && p->input.stick[DEV_STICK_R].present,
+	   "ga36: FN on BTN_MODE, the sticks' clicks, two sticks");
+	ck(p->thermal_zones && p->thermal_zones[0] && !strcmp(p->thermal_zones[0], "cpu-thermal") && !p->thermal_zones[1],
+	   "ga36: the A33's one zone, sun8i-a33.dtsi's cpu-thermal");
+}
 /* The R36S Plus: the R36S's board with a 1:1 panel, which the R36S's image
  * carries (config/handhelds). Its profile is the R36S's but its names, its
  * screen and its 3D drawing (none yet: never the R36S's), so a change to the
@@ -1646,7 +1689,7 @@ static void size_ceiling(void)
 static const struct { const char *id; void (*facts)(void); } FACTS[] = {
 	{ "pixel2", pixel2 }, { "brick", brick }, { "smartpro", smartpro }, { "r36s", r36s }, { "rg35xxsp", rg35xxsp }, { "g350", g350 },
 	{ "smartpros", smartpros }, { "r36splus", r36splus }, { "r36h", r36h }, { "rgb20s", rgb20s }, { "brickpro", brickpro },
-	{ "r46h", r46h },
+	{ "r46h", r46h }, { "ga36", ga36 },
 };
 
 /* HANDHELDS' builds: the image's whose id is the handheld's, else the one

@@ -1,0 +1,1143 @@
+From: ZyperOS
+Subject: [PATCH] drivers: the GA36-MB's panel and gamepad
+
+goodluckOS's two drivers for the GA36-MB (CodeZombie/goodluckOS at
+b0ced460d6145b75c11cf87cfa79f0fdd10eb88f, kernel/drivers, GPL-2.0),
+unchanged but for their file names and Kconfig symbols:
+
+- panel-jd9366-ga36mb.c (goodluckOS's jd9366-ga36mbv1-2.c): the board's
+  two 640x480 MIPI-DSI panels, their init sequences read from the stock
+  firmware's lcd.ko, the panel chosen by the tree's panel-id;
+- ga36mb-gamepad.c: the keys on GPIOs and the two sticks, which a
+  microcontroller sends over UART1 at 9600 baud, as one input device.
+
+goodluckOS adds both with sed in its Dockerfile; here they are a patch so
+Buildroot's kernel takes them as it takes every other.
+
+---
+ drivers/gpu/drm/panel/Kconfig               |   8 +
+ drivers/gpu/drm/panel/Makefile              |   1 +
+ drivers/gpu/drm/panel/panel-jd9366-ga36mb.c | 697 ++++++++++++++++++++
+ drivers/input/joystick/Kconfig              |   7 +
+ drivers/input/joystick/Makefile             |   1 +
+ drivers/input/joystick/ga36mb-gamepad.c     | 353 ++++++++++
+ 6 files changed, 1067 insertions(+)
+ create mode 100644 drivers/gpu/drm/panel/panel-jd9366-ga36mb.c
+ create mode 100644 drivers/input/joystick/ga36mb-gamepad.c
+
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 3eac4d0f8..7312fe1ed 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -1348,4 +1348,12 @@ config DRM_PANEL_XINPENG_XPP055C272
+ 	  Say Y here if you want to enable support for the Xinpeng
+ 	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
+ 	  system interfaces.
++config DRM_PANEL_JD9366_GA36MB
++	tristate "JD9366 MIPI-DSI panels of the GA36-MB handheld"
++	depends on OF && DRM_MIPI_DSI && BACKLIGHT_CLASS_DEVICE
++	help
++	  Say Y here for the two 640x480 MIPI-DSI panels the GA36-MB
++	  handheld (Allwinner A23/A33) ships with, whose init sequences
++	  were read from the stock firmware's lcd.ko.
++
+ endmenu
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index c2c5cf817..03a960819 100644
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -131,3 +131,4 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++obj-$(CONFIG_DRM_PANEL_JD9366_GA36MB) += panel-jd9366-ga36mb.o
+diff --git a/drivers/gpu/drm/panel/panel-jd9366-ga36mb.c b/drivers/gpu/drm/panel/panel-jd9366-ga36mb.c
+new file mode 100644
+index 000000000..c44bf8d4e
+--- /dev/null
++++ b/drivers/gpu/drm/panel/panel-jd9366-ga36mb.c
+@@ -0,0 +1,697 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) STMicroelectronics SA 2017
++ *
++ * Authors: Philippe Cornu <philippe.cornu@st.com>
++ *          Yannick Fertre <yannick.fertre@st.com>
++ *          Henson Li <lidongsheng111@gmail.com>
++ *
++ * Modified by Jeremy Clark <https://github.com/CodeZombie> for use on the GA36-MB v1.2
++ * The original version of this file can be found here: https://github.com/cutiepi-io/cutiepi-drivers/blob/master/Display/drivers/gpu/drm/panel/panel-jd9366.c
++ */
++
++#include <linux/backlight.h>
++#include <linux/gpio/consumer.h>
++#include <linux/regulator/consumer.h>
++#include <linux/delay.h>
++#include <linux/property.h>
++
++#include <video/mipi_display.h>
++
++#include <drm/drm_crtc.h>
++#include <drm/drm_device.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_panel.h>
++
++#ifndef mipi_dsi_dcs_write_seq
++#define mipi_dsi_dcs_write_seq(dsi, cmd, seq...)                                     \
++	do {                                                                             \
++		static const u8 d[] = { cmd, seq };                                          \
++		int ret;                                                                     \
++		ret = mipi_dsi_dcs_write_buffer(dsi, d, ARRAY_SIZE(d));                      \
++		if (ret < 0) {                                                               \
++			dev_err(&dsi->dev, "dcs write failed (cmd 0x%02x): %d\n", cmd, ret);     \
++			return ret;                                                              \
++		}                                                                            \
++		if (ret < ARRAY_SIZE(d)) {                                                   \
++		    dev_err(&dsi->dev, "dcs partial write: %d of %d\n", ret, ARRAY_SIZE(d)); \
++			return -EIO;                                                             \
++		}                                                                            \
++	} while (0)
++#endif
++
++struct jd9366 {
++	struct device *dev;
++	struct drm_panel panel;
++	struct gpio_desc *reset_gpio;
++	struct regulator *supply;
++	struct backlight_device *backlight;
++	u32 panel_id;
++	bool prepared;
++	bool enabled;
++};
++
++static const struct drm_display_mode default_mode = {
++    .clock = 30000,                 /* lcd_dclk_freq * 1000 */
++
++    .hdisplay = 640,                /* lcd_x */
++    .hsync_start = 640 + 280,       /* hdisplay + calculated front porch */
++    .hsync_end = 640 + 280 + 40,    /* hsync_start + lcd_hspw */
++    .htotal = 1040,                 /* lcd_ht */
++
++    .vdisplay = 480,                /* lcd_y */
++    .vsync_start = 480 + 26,        /* vdisplay + calculated front porch */
++    .vsync_end = 480 + 26 + 6,      /* vsync_start + lcd_vspw */
++    .vtotal = 518,                  /* lcd_vt */
++
++    .flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC, /* Standard MIPI DSI sync polarities */
++
++    .width_mm = 71,
++    .height_mm = 53,
++};
++
++static inline struct jd9366 *panel_to_jd9366(struct drm_panel *panel)
++{
++	return container_of(panel, struct jd9366, panel);
++}
++
++static int jd9366_panel_2_init_sequence(struct mipi_dsi_device *dsi) {
++    // Reverse Engineered from a stock GA36-MB Esisla firmware's lcd.ko which I believe was using a non-standard panel (Huckleberry's firmware dump)
++    //Page 0
++    mipi_dsi_dcs_write_seq(dsi, 0xE0, 0x00);
++
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0xE3, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x20, 0x90);
++    mipi_dsi_dcs_write_seq(dsi, 0x25, 0x10);
++    mipi_dsi_dcs_write_seq(dsi, 0x28, 0x6F);
++    mipi_dsi_dcs_write_seq(dsi, 0x29, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0x2A, 0xDF);
++    mipi_dsi_dcs_write_seq(dsi, 0x2C, 0x26);
++    mipi_dsi_dcs_write_seq(dsi, 0x30, 0x58);
++    mipi_dsi_dcs_write_seq(dsi, 0x37, 0x9C);
++    mipi_dsi_dcs_write_seq(dsi, 0x38, 0xA7);
++    mipi_dsi_dcs_write_seq(dsi, 0x39, 0x41);
++    mipi_dsi_dcs_write_seq(dsi, 0x44, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x49, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0x59, 0xFE);
++    mipi_dsi_dcs_write_seq(dsi, 0x5C, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x60, 0x8F);
++    mipi_dsi_dcs_write_seq(dsi, 0xA0, 0x55);
++    mipi_dsi_dcs_write_seq(dsi, 0xA1, 0x50);
++    mipi_dsi_dcs_write_seq(dsi, 0xA3, 0x58);
++    mipi_dsi_dcs_write_seq(dsi, 0xA4, 0x9C);
++    mipi_dsi_dcs_write_seq(dsi, 0xA7, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xA8, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0xA9, 0x21);
++    mipi_dsi_dcs_write_seq(dsi, 0xAA, 0xFC);
++    mipi_dsi_dcs_write_seq(dsi, 0xAB, 0x28);
++    mipi_dsi_dcs_write_seq(dsi, 0xAC, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xAD, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xAE, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xAF, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0xB0, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xB1, 0x26);
++    mipi_dsi_dcs_write_seq(dsi, 0xB2, 0x28);
++    mipi_dsi_dcs_write_seq(dsi, 0xB3, 0x28);
++    mipi_dsi_dcs_write_seq(dsi, 0xB4, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0xB5, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xB6, 0x26);
++    mipi_dsi_dcs_write_seq(dsi, 0xB7, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xB8, 0x26);
++    mipi_dsi_dcs_write_seq(dsi, 0xC0, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0xC1, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0xC2, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0xC3, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xB0, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xB1, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0xB2, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0xB3, 0x32);
++    mipi_dsi_dcs_write_seq(dsi, 0xB4, 0x36);
++    mipi_dsi_dcs_write_seq(dsi, 0xB5, 0x3C);
++    mipi_dsi_dcs_write_seq(dsi, 0xB6, 0x20);
++    mipi_dsi_dcs_write_seq(dsi, 0xB7, 0x3E);
++    mipi_dsi_dcs_write_seq(dsi, 0xB8, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0xB9, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0xBA, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0xBB, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0xBC, 0x13);
++    mipi_dsi_dcs_write_seq(dsi, 0xBD, 0x14);
++    mipi_dsi_dcs_write_seq(dsi, 0xBE, 0x16);
++    mipi_dsi_dcs_write_seq(dsi, 0xBF, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0xC0, 0x17);
++    mipi_dsi_dcs_write_seq(dsi, 0xC1, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0xD0, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xD1, 0x10);
++    mipi_dsi_dcs_write_seq(dsi, 0xD2, 0x12);
++    mipi_dsi_dcs_write_seq(dsi, 0xD3, 0x33);
++    mipi_dsi_dcs_write_seq(dsi, 0xD4, 0x36);
++    mipi_dsi_dcs_write_seq(dsi, 0xD5, 0x3C);
++    mipi_dsi_dcs_write_seq(dsi, 0xD6, 0x20);
++    mipi_dsi_dcs_write_seq(dsi, 0xD7, 0x3E);
++    mipi_dsi_dcs_write_seq(dsi, 0xD8, 0x0D);
++    mipi_dsi_dcs_write_seq(dsi, 0xD9, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0xDA, 0x12);
++    mipi_dsi_dcs_write_seq(dsi, 0xDB, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0xDC, 0x14);
++    mipi_dsi_dcs_write_seq(dsi, 0xDD, 0x14);
++    mipi_dsi_dcs_write_seq(dsi, 0xDE, 0x18);
++    mipi_dsi_dcs_write_seq(dsi, 0xDF, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0xE0, 0x17);
++    mipi_dsi_dcs_write_seq(dsi, 0xE1, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0x08, 0x8A);
++    mipi_dsi_dcs_write_seq(dsi, 0x09, 0x8B);
++    mipi_dsi_dcs_write_seq(dsi, 0x30, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x31, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x32, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x33, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x34, 0x61);
++    mipi_dsi_dcs_write_seq(dsi, 0x35, 0xD4);
++    mipi_dsi_dcs_write_seq(dsi, 0x36, 0x24);
++    mipi_dsi_dcs_write_seq(dsi, 0x37, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0x40, 0x86);
++    mipi_dsi_dcs_write_seq(dsi, 0x41, 0x87);
++    mipi_dsi_dcs_write_seq(dsi, 0x42, 0x84);
++    mipi_dsi_dcs_write_seq(dsi, 0x43, 0x85);
++    mipi_dsi_dcs_write_seq(dsi, 0x44, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x45, 0xDE);
++    mipi_dsi_dcs_write_seq(dsi, 0x46, 0xDD);
++    mipi_dsi_dcs_write_seq(dsi, 0x47, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x48, 0xE0);
++    mipi_dsi_dcs_write_seq(dsi, 0x49, 0xDF);
++    mipi_dsi_dcs_write_seq(dsi, 0x50, 0x82);
++    mipi_dsi_dcs_write_seq(dsi, 0x51, 0x83);
++    mipi_dsi_dcs_write_seq(dsi, 0x52, 0x80);
++    mipi_dsi_dcs_write_seq(dsi, 0x53, 0x81);
++    mipi_dsi_dcs_write_seq(dsi, 0x54, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x55, 0xE2);
++    mipi_dsi_dcs_write_seq(dsi, 0x56, 0xE1);
++    mipi_dsi_dcs_write_seq(dsi, 0x57, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x58, 0xE4);
++    mipi_dsi_dcs_write_seq(dsi, 0x59, 0xE3);
++    mipi_dsi_dcs_write_seq(dsi, 0x82, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x83, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x84, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x85, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x86, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x87, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0x88, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0x89, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0x8A, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0x8B, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0x8C, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0x8D, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0x8E, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0x8F, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0x90, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0x98, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x99, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x9A, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x9B, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x9C, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x9D, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0x9E, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0x9F, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xA0, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xA1, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0xA2, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0xA3, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0xA4, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0xA5, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0xA6, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0xE0, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xE1, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x36, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0x11);
++    msleep(120);
++    mipi_dsi_dcs_write_seq(dsi, 0x29);
++    msleep(20);
++    return 0;
++}
++
++static int jd9366_panel_1_init_sequence(struct mipi_dsi_device *dsi)
++{
++    // Reverse-engineered from `lcd.ko` from an original GA36-MB Rhododendron's firmware.
++
++    //Page 0
++    mipi_dsi_dcs_write_seq(dsi, 0xE0, 0x00);
++
++    // Password?
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x01);
++    // Page 0
++    mipi_dsi_dcs_write_seq(dsi, 0xE3, 0x00);
++    // ???
++    mipi_dsi_dcs_write_seq(dsi, 0x20, 0x90);
++    mipi_dsi_dcs_write_seq(dsi, 0x25, 0x10);
++    mipi_dsi_dcs_write_seq(dsi, 0x28, 0x6F);
++    mipi_dsi_dcs_write_seq(dsi, 0x29, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0x2A, 0xDF);
++    mipi_dsi_dcs_write_seq(dsi, 0x30, 0x58);
++    mipi_dsi_dcs_write_seq(dsi, 0x37, 0x9C);
++    mipi_dsi_dcs_write_seq(dsi, 0x38, 0xA7);
++    mipi_dsi_dcs_write_seq(dsi, 0x39, 0x53);
++    mipi_dsi_dcs_write_seq(dsi, 0x44, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x49, 0x3C);
++    mipi_dsi_dcs_write_seq(dsi, 0x59, 0xFE);
++    mipi_dsi_dcs_write_seq(dsi, 0x5C, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x60, 0x8F);
++    mipi_dsi_dcs_write_seq(dsi, 0x80, 0x20);
++    mipi_dsi_dcs_write_seq(dsi, 0x91, 0x77);
++    mipi_dsi_dcs_write_seq(dsi, 0x92, 0x77);
++    mipi_dsi_dcs_write_seq(dsi, 0xA0, 0x55);
++    mipi_dsi_dcs_write_seq(dsi, 0xA1, 0x50);
++    mipi_dsi_dcs_write_seq(dsi, 0xA3, 0x58);
++    mipi_dsi_dcs_write_seq(dsi, 0xA4, 0x9C);
++    mipi_dsi_dcs_write_seq(dsi, 0xA7, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xA8, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0xA9, 0x21);
++    mipi_dsi_dcs_write_seq(dsi, 0xAA, 0xFC);
++    mipi_dsi_dcs_write_seq(dsi, 0xAB, 0x28);
++    mipi_dsi_dcs_write_seq(dsi, 0xAC, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xAD, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xAE, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xAF, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0xB0, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xB1, 0x26);
++    mipi_dsi_dcs_write_seq(dsi, 0xB2, 0x28);
++    mipi_dsi_dcs_write_seq(dsi, 0xB3, 0x28);
++    mipi_dsi_dcs_write_seq(dsi, 0xB4, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0xB5, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xB6, 0x26);
++    mipi_dsi_dcs_write_seq(dsi, 0xB7, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0xB8, 0x26);
++
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x02);
++
++    mipi_dsi_dcs_write_seq(dsi, 0xB0, 0x0B);
++    mipi_dsi_dcs_write_seq(dsi, 0xB1, 0x16);
++    mipi_dsi_dcs_write_seq(dsi, 0xB2, 0x17);
++    mipi_dsi_dcs_write_seq(dsi, 0xB3, 0x2C);
++    mipi_dsi_dcs_write_seq(dsi, 0xB4, 0x32);
++    mipi_dsi_dcs_write_seq(dsi, 0xB5, 0x3B);
++    mipi_dsi_dcs_write_seq(dsi, 0xB6, 0x29);
++    mipi_dsi_dcs_write_seq(dsi, 0xB7, 0x40);
++    mipi_dsi_dcs_write_seq(dsi, 0xB8, 0x0D);
++    mipi_dsi_dcs_write_seq(dsi, 0xB9, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0xBA, 0x12);
++    mipi_dsi_dcs_write_seq(dsi, 0xBB, 0x10);
++    mipi_dsi_dcs_write_seq(dsi, 0xBC, 0x12);
++    mipi_dsi_dcs_write_seq(dsi, 0xBD, 0x15);
++    mipi_dsi_dcs_write_seq(dsi, 0xBE, 0x19);
++    mipi_dsi_dcs_write_seq(dsi, 0xBF, 0x0E);
++    mipi_dsi_dcs_write_seq(dsi, 0xC0, 0x16);
++    mipi_dsi_dcs_write_seq(dsi, 0xC1, 0x0A);
++    mipi_dsi_dcs_write_seq(dsi, 0xD0, 0x0C);
++    mipi_dsi_dcs_write_seq(dsi, 0xD1, 0x17);
++    mipi_dsi_dcs_write_seq(dsi, 0xD2, 0x14);
++    mipi_dsi_dcs_write_seq(dsi, 0xD3, 0x2E);
++    mipi_dsi_dcs_write_seq(dsi, 0xD4, 0x32);
++    mipi_dsi_dcs_write_seq(dsi, 0xD5, 0x3C);
++    mipi_dsi_dcs_write_seq(dsi, 0xD6, 0x22);
++    mipi_dsi_dcs_write_seq(dsi, 0xD7, 0x3D);
++    mipi_dsi_dcs_write_seq(dsi, 0xD8, 0x0D);
++    mipi_dsi_dcs_write_seq(dsi, 0xD9, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0xDA, 0x13);
++    mipi_dsi_dcs_write_seq(dsi, 0xDB, 0x13);
++    mipi_dsi_dcs_write_seq(dsi, 0xDC, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0xDD, 0x15);
++    mipi_dsi_dcs_write_seq(dsi, 0xDE, 0x19);
++    mipi_dsi_dcs_write_seq(dsi, 0xDF, 0x10);
++    mipi_dsi_dcs_write_seq(dsi, 0xE0, 0x17);
++    mipi_dsi_dcs_write_seq(dsi, 0xE1, 0x0A);
++
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x03);
++
++    mipi_dsi_dcs_write_seq(dsi, 0x00, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x01, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x02, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x03, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x04, 0x61);
++    mipi_dsi_dcs_write_seq(dsi, 0x05, 0x80);
++    mipi_dsi_dcs_write_seq(dsi, 0x06, 0xC7);
++    mipi_dsi_dcs_write_seq(dsi, 0x07, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0x08, 0x82);
++    mipi_dsi_dcs_write_seq(dsi, 0x09, 0x83);
++    mipi_dsi_dcs_write_seq(dsi, 0x30, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x31, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x32, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x33, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x34, 0x61);
++    mipi_dsi_dcs_write_seq(dsi, 0x35, 0xC5);
++    mipi_dsi_dcs_write_seq(dsi, 0x36, 0x80);
++    mipi_dsi_dcs_write_seq(dsi, 0x37, 0x23);
++    mipi_dsi_dcs_write_seq(dsi, 0x40, 0x82);
++    mipi_dsi_dcs_write_seq(dsi, 0x41, 0x83);
++    mipi_dsi_dcs_write_seq(dsi, 0x42, 0x80);
++    mipi_dsi_dcs_write_seq(dsi, 0x43, 0x81);
++    mipi_dsi_dcs_write_seq(dsi, 0x44, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x45, 0xE2);
++    mipi_dsi_dcs_write_seq(dsi, 0x46, 0xE1);
++    mipi_dsi_dcs_write_seq(dsi, 0x47, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x48, 0xE4);
++    mipi_dsi_dcs_write_seq(dsi, 0x49, 0xE3);
++    mipi_dsi_dcs_write_seq(dsi, 0x50, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0x51, 0x01);
++    mipi_dsi_dcs_write_seq(dsi, 0x52, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0x53, 0x03);
++    mipi_dsi_dcs_write_seq(dsi, 0x54, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x55, 0xE6);
++    mipi_dsi_dcs_write_seq(dsi, 0x56, 0xE5);
++    mipi_dsi_dcs_write_seq(dsi, 0x57, 0x11);
++    mipi_dsi_dcs_write_seq(dsi, 0x58, 0xE8);
++    mipi_dsi_dcs_write_seq(dsi, 0x59, 0xE7);
++    mipi_dsi_dcs_write_seq(dsi, 0x7E, 0x08);
++    mipi_dsi_dcs_write_seq(dsi, 0x81, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x84, 0x0C);
++    mipi_dsi_dcs_write_seq(dsi, 0x85, 0x0D);
++    mipi_dsi_dcs_write_seq(dsi, 0x86, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0x87, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0x88, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0x89, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0x8A, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x97, 0x0F);
++    mipi_dsi_dcs_write_seq(dsi, 0x9A, 0x0C);
++    mipi_dsi_dcs_write_seq(dsi, 0x9B, 0x0D);
++    mipi_dsi_dcs_write_seq(dsi, 0x9C, 0x07);
++    mipi_dsi_dcs_write_seq(dsi, 0x9D, 0x04);
++    mipi_dsi_dcs_write_seq(dsi, 0x9E, 0x05);
++    mipi_dsi_dcs_write_seq(dsi, 0x9F, 0x06);
++    mipi_dsi_dcs_write_seq(dsi, 0xA0, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0xE0, 0x02);
++    mipi_dsi_dcs_write_seq(dsi, 0xE1, 0x52);
++
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x30);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x52);
++    mipi_dsi_dcs_write_seq(dsi, 0xFF, 0x00);
++    mipi_dsi_dcs_write_seq(dsi, 0x36, 0x02);
++
++    // Not sure if these are necessary, or just duplicates of `gpiod_set_value_cansleep` in `prepare`
++    mipi_dsi_dcs_write_seq(dsi, 0x11);
++    msleep(120);
++    mipi_dsi_dcs_write_seq(dsi, 0x29);
++    msleep(20);
++
++    // TE -- do we need this?????
++    //mipi_dsi_dcs_write_seq(dsi, 0x35, 0x00);
++    return 0;
++}
++
++static int jd9366_disable(struct drm_panel *panel)
++{
++	struct jd9366 *ctx = panel_to_jd9366(panel);
++
++	if (!ctx->enabled)
++		return 0;
++
++	backlight_disable(ctx->backlight);
++
++	ctx->enabled = false;
++
++	return 0;
++}
++
++static int jd9366_unprepare(struct drm_panel *panel)
++{
++	struct jd9366 *ctx = panel_to_jd9366(panel);
++	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
++	int ret;
++
++	if (!ctx->prepared)
++		return 0;
++
++	ret = mipi_dsi_dcs_set_display_off(dsi);
++	if (ret)
++		return ret;
++
++	ret = mipi_dsi_dcs_enter_sleep_mode(dsi);
++	if (ret)
++		return ret;
++
++	msleep(120);
++
++	if (ctx->reset_gpio) {
++		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++		msleep(20);
++	}
++
++	regulator_disable(ctx->supply);
++
++	ctx->prepared = false;
++
++	return 0;
++}
++
++static int jd9366_prepare(struct drm_panel *panel)
++{
++    struct jd9366 *ctx = panel_to_jd9366(panel);
++    struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
++    int ret;
++
++    if (ctx->prepared) {
++        dev_info(panel->dev, "Panel already prepared. Exiting early.\n");
++        return 0;
++    }
++
++    ret = regulator_enable(ctx->supply);
++    if (ret < 0) return ret;
++
++    msleep(120);
++
++    if (ctx->reset_gpio) {
++        gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++        usleep_range(10000, 15000);
++
++        gpiod_set_value_cansleep(ctx->reset_gpio, 0);
++        msleep(120);
++    }
++
++    if (ctx->panel_id == 2) {
++        jd9366_panel_2_init_sequence(dsi);
++    } else {
++        jd9366_panel_1_init_sequence(dsi);
++    }
++
++
++    ret = mipi_dsi_dcs_exit_sleep_mode(dsi);
++    dev_info(panel->dev, "mipi_dsi_dcs_exit_sleep_mode() finished: %d\n", ret);
++    if (ret) return ret;
++
++
++    ret = mipi_dsi_dcs_set_display_on(dsi);
++    dev_info(panel->dev, "mipi_dsi_dcs_set_display_on() finished: %d\n", ret);
++    if (ret) return ret;
++
++    msleep(20);
++
++    ctx->prepared = true;
++    dev_info(panel->dev, "jd9366_prepare() SUCCESS.\n");
++
++    return 0;
++}
++
++static int jd9366_enable(struct drm_panel *panel)
++{
++	struct jd9366 *ctx = panel_to_jd9366(panel);
++
++    if (ctx->enabled)
++        return 0;
++
++    backlight_enable(ctx->backlight);
++    ctx->enabled = true;
++
++	return 0;
++}
++
++static int jd9366_get_modes(struct drm_panel *panel, struct drm_connector *connector)
++{
++	struct drm_display_mode *mode;
++
++	mode = drm_mode_duplicate(connector->dev, &default_mode);
++	if (!mode) {
++		dev_err(panel->dev, "failed to add mode %ux%ux@%u\n",
++			default_mode.hdisplay,
++			default_mode.vdisplay,
++			drm_mode_vrefresh(&default_mode));
++		return -ENOMEM;
++	}
++
++	drm_mode_set_name(mode);
++
++	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
++	drm_mode_probed_add(connector, mode);
++
++	connector->display_info.width_mm = mode->width_mm;
++	connector->display_info.height_mm = mode->height_mm;
++
++	return 1;
++}
++
++static const struct drm_panel_funcs jd9366_drm_funcs = {
++	.disable = jd9366_disable,
++	.unprepare = jd9366_unprepare,
++	.prepare = jd9366_prepare,
++	.enable = jd9366_enable,
++	.get_modes = jd9366_get_modes,
++};
++
++static int jd9366_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct jd9366 *ctx;
++	int ret;
++	u8 mode;
++
++	dev_info(dev, "Starting probe...");
++
++    ctx = devm_drm_panel_alloc(dev, struct jd9366, panel, &jd9366_drm_funcs, DRM_MODE_CONNECTOR_DSI);
++    if (IS_ERR(ctx)) {
++        return PTR_ERR(ctx);
++    }
++
++    ret = device_property_read_u32(dev, "panel-id", &ctx->panel_id);
++    if (ret) {
++        dev_warn(dev, "panel-id property not found, defaulting to 1\n");
++        ctx->panel_id = 1;
++    } else {
++        dev_info(dev, "Read panel-id: %u\n", ctx->panel_id);
++    }
++
++    ctx->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
++    if (IS_ERR(ctx->reset_gpio)) {
++        return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio), "cannot get reset GPIO\n");
++    }
++
++    ctx->supply = devm_regulator_get(dev, "power");
++    if (IS_ERR(ctx->supply)) {
++        return dev_err_probe(dev, PTR_ERR(ctx->supply), "cannot get regulator\n");
++    }
++
++    ctx->backlight = devm_of_find_backlight(dev);
++    if (IS_ERR(ctx->backlight)) {
++        return dev_err_probe(dev, PTR_ERR(ctx->backlight), "cannot get backlight\n");
++    }
++
++    ctx->dev = dev;
++	mipi_dsi_set_drvdata(dsi, ctx);
++
++	dsi->lanes = 2;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST | MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS;
++
++	ctx->panel.prepare_prev_first = true;
++
++	ret = regulator_enable(ctx->supply);
++	if (ret < 0)
++		return ret;
++
++	msleep(20);
++
++	if (ctx->reset_gpio) {
++		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++		msleep(10);
++		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
++		msleep(20);
++	}
++
++	// This is a hack which initializes the DCS bus so we can probe the display to see if
++	// it'll turn on or not.
++	// In my testing this has reliably predicted whether or not the display will actually initialize.
++	//
++	// We want to check this here so that we can defer probing so the device doesn't think the doomed DCS bus
++	// is ready and register a panel it can't communicate with. If that happens, we get massively long DCS timeouts
++	// which causes the device to take 2+ minutes to get into userspace, which isn't very cool.
++	ret = mipi_dsi_dcs_read(dsi, MIPI_DCS_GET_POWER_MODE, &mode, 1);
++	if (ret < 0) {
++	    int probe_success = 0;
++	    int i = 0;
++		for (i=0; i<4; i++) {
++
++		    regulator_disable(ctx->supply);
++			msleep(20);
++            regulator_enable(ctx->supply);
++            msleep(20);
++            if (ctx->reset_gpio) {
++    			gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++    			msleep(20);
++    			gpiod_set_value_cansleep(ctx->reset_gpio, 0);
++                msleep(20);
++    		}
++            ret = mipi_dsi_dcs_read(dsi, MIPI_DCS_GET_POWER_MODE, &mode, 1);
++            if (ret < 0) {
++                continue;
++            }
++            probe_success = 1;
++		}
++
++		if (probe_success == 0) {
++		    // stick a very-identifiable flag in the kernel logs so we can identify this failure state in userspace.
++    		dev_err(dev, "XXGOODLUCKOSHACK::MIPI_DSI_PROBE_READ::%d\n", ret);
++    		if (ctx->reset_gpio)
++    			gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++    		regulator_disable(ctx->supply);
++    		return -ENODEV;
++		}
++	}
++
++	// If we make it to this point, the display will initialize.
++	ctx->panel.prepare_prev_first = true;
++	drm_panel_add(&ctx->panel);
++
++	ret = mipi_dsi_attach(dsi);
++	if (ret < 0) {
++		dev_err(dev, "mipi_dsi_attach() failed: %d\n", ret);
++		drm_panel_remove(&ctx->panel);
++		return ret;
++	}
++
++	return 0;
++}
++
++
++static void jd9366_remove(struct mipi_dsi_device *dsi)
++{
++	struct jd9366 *ctx = mipi_dsi_get_drvdata(dsi);
++
++	mipi_dsi_detach(dsi);
++	drm_panel_remove(&ctx->panel);
++}
++
++static const struct of_device_id boe_jd9366_of_match[] = {
++	{ .compatible = "boe,jd9366" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, boe_jd9366_of_match);
++
++static struct mipi_dsi_driver boe_jd9366_driver = {
++	.probe = jd9366_probe,
++	.remove = jd9366_remove,
++	.driver = {
++		.name = "panel-boe-jd9366",
++		.of_match_table = boe_jd9366_of_match,
++	},
++};
++module_mipi_dsi_driver(boe_jd9366_driver);
++
++MODULE_AUTHOR("Philippe Cornu <philippe.cornu@st.com>");
++MODULE_AUTHOR("Yannick Fertre <yannick.fertre@st.com>");
++MODULE_AUTHOR("Henson Li <lidongsheng111@gmail.com>");
++MODULE_AUTHOR("Jeremy Clark <jeremyclark@live.ca>");
++MODULE_DESCRIPTION("DRM Driver for BOE JD9366 MIPI DSI panel");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
+index 7755e5b45..58636c861 100644
+--- a/drivers/input/joystick/Kconfig
++++ b/drivers/input/joystick/Kconfig
+@@ -422,4 +422,11 @@ config JOYSTICK_SEESAW
+ 	  To compile this driver as a module, choose M here: the module will be
+ 	  called adafruit-seesaw.
+ 
++config JOYSTICK_GA36MB
++	tristate "GA36-MB handheld gamepad"
++	depends on SERIAL_DEV_BUS && OF
++	help
++	  Say Y here for the GA36-MB handheld's controls: its keys on GPIOs
++	  and its two sticks, read by a microcontroller over a UART.
++
+ endif
+diff --git a/drivers/input/joystick/Makefile b/drivers/input/joystick/Makefile
+index 9976f596a..5dfdf4242 100644
+--- a/drivers/input/joystick/Makefile
++++ b/drivers/input/joystick/Makefile
+@@ -41,3 +41,4 @@ obj-$(CONFIG_JOYSTICK_WARRIOR)		+= warrior.o
+ obj-$(CONFIG_JOYSTICK_WALKERA0701)	+= walkera0701.o
+ obj-$(CONFIG_JOYSTICK_XPAD)		+= xpad.o
+ obj-$(CONFIG_JOYSTICK_ZHENHUA)		+= zhenhua.o
++obj-$(CONFIG_JOYSTICK_GA36MB) += ga36mb-gamepad.o
+diff --git a/drivers/input/joystick/ga36mb-gamepad.c b/drivers/input/joystick/ga36mb-gamepad.c
+new file mode 100644
+index 000000000..4ec9a1211
+--- /dev/null
++++ b/drivers/input/joystick/ga36mb-gamepad.c
+@@ -0,0 +1,353 @@
++#include <linux/input.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/serdev.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/workqueue.h>
++
++struct gamepad {
++    struct input_dev *idev;
++    struct serdev_device *serdev;
++
++    struct gpio_desc *gpio_up;
++    struct gpio_desc *gpio_down;
++    struct gpio_desc *gpio_left;
++    struct gpio_desc *gpio_right;
++
++    struct gpio_desc *gpio_a;
++    struct gpio_desc *gpio_b;
++    struct gpio_desc *gpio_x;
++    struct gpio_desc *gpio_y;
++
++    struct gpio_desc *gpio_rb;
++    struct gpio_desc *gpio_rt;
++    struct gpio_desc *gpio_lb;
++    struct gpio_desc *gpio_lt;
++
++    struct gpio_desc *gpio_thumbr;
++    struct gpio_desc *gpio_thumbl;
++
++    struct gpio_desc *gpio_start;
++    struct gpio_desc *gpio_select;
++    struct gpio_desc *gpio_fn;
++
++    struct delayed_work poll_work;
++
++    u8 packet[8];
++    int idx;
++};
++
++static void gamepad_poll(struct work_struct *work) {
++    struct gamepad *gp = container_of(work, struct gamepad, poll_work.work);
++
++    /* D-Pad */
++    if (gp->gpio_up) input_report_key(gp->idev, BTN_DPAD_UP, gpiod_get_value_cansleep(gp->gpio_up));
++    if (gp->gpio_down) input_report_key(gp->idev, BTN_DPAD_DOWN, gpiod_get_value_cansleep(gp->gpio_down));
++    if (gp->gpio_left) input_report_key(gp->idev, BTN_DPAD_LEFT, gpiod_get_value_cansleep(gp->gpio_left));
++    if (gp->gpio_right) input_report_key(gp->idev, BTN_DPAD_RIGHT, gpiod_get_value_cansleep(gp->gpio_right));
++
++    /* Game Buttons */
++    if (gp->gpio_a) input_report_key(gp->idev, BTN_A, gpiod_get_value_cansleep(gp->gpio_a));
++    if (gp->gpio_b) input_report_key(gp->idev, BTN_B, gpiod_get_value_cansleep(gp->gpio_b));
++    if (gp->gpio_x) input_report_key(gp->idev, BTN_X, gpiod_get_value_cansleep(gp->gpio_x));
++    if (gp->gpio_y) input_report_key(gp->idev, BTN_Y, gpiod_get_value_cansleep(gp->gpio_y));
++
++    /* Bumpers and Triggers */
++    if (gp->gpio_rb) input_report_key(gp->idev, BTN_TR, gpiod_get_value_cansleep(gp->gpio_rb));
++    if (gp->gpio_rt) input_report_key(gp->idev, BTN_TR2, gpiod_get_value_cansleep(gp->gpio_rt));
++    if (gp->gpio_lb) input_report_key(gp->idev, BTN_TL, gpiod_get_value_cansleep(gp->gpio_lb));
++    if (gp->gpio_lt) input_report_key(gp->idev, BTN_TL2, gpiod_get_value_cansleep(gp->gpio_lt));
++
++    /* Thumbstick Clicks */
++    if (gp->gpio_thumbr) input_report_key(gp->idev, BTN_THUMBR, gpiod_get_value_cansleep(gp->gpio_thumbr));
++    if (gp->gpio_thumbl) input_report_key(gp->idev, BTN_THUMBL, gpiod_get_value_cansleep(gp->gpio_thumbl));
++
++    /* System Buttons */
++    if (gp->gpio_start) input_report_key(gp->idev, BTN_START, gpiod_get_value_cansleep(gp->gpio_start));
++    if (gp->gpio_select) input_report_key(gp->idev, BTN_SELECT, gpiod_get_value_cansleep(gp->gpio_select));
++    if (gp->gpio_fn) input_report_key(gp->idev, BTN_MODE, gpiod_get_value_cansleep(gp->gpio_fn));
++
++    /* Sync events */
++    input_sync(gp->idev);
++
++    /* re-runn in 16ms */
++    schedule_delayed_work(&gp->poll_work, msecs_to_jiffies(16));
++}
++
++static size_t serial_analog_sticks_receive_buf(struct serdev_device *serdev, const unsigned char *buf, size_t count) {
++    struct gamepad *gp = serdev_device_get_drvdata(serdev);
++    size_t i;
++
++    for (i = 0; i < count; i++) {
++        gp->packet[gp->idx] = buf[i];
++
++        /* Sync Byte 0 */
++        if (gp->idx == 0 && gp->packet[0] != 0xA7)
++            continue;
++
++        /* Sync Byte 1 */
++        if (gp->idx == 1 && gp->packet[1] != 0x10) {
++            gp->idx = 0;
++            continue;
++        }
++
++        gp->idx++;
++
++        /* if full packet received */
++        if (gp->idx == 8) {
++            if (gp->packet[7] == 0x00) {
++
++                // The left stick is physically inverted compared to the right stick.
++                input_report_abs(gp->idev, ABS_X,  255 - gp->packet[3]);
++                input_report_abs(gp->idev, ABS_Y,  255 - gp->packet[4]);
++                input_report_abs(gp->idev, ABS_RX, gp->packet[5]);
++                input_report_abs(gp->idev, ABS_RY, gp->packet[6]);
++
++                input_sync(gp->idev);
++            }
++            gp->idx = 0;
++        }
++    }
++    return count;
++}
++
++static const struct serdev_device_ops serial_analog_sticks_ops = {
++    .receive_buf = serial_analog_sticks_receive_buf,
++    .write_wakeup = serdev_device_write_wakeup,
++};
++
++static int gamepad_probe(struct serdev_device *serdev)
++{
++    struct gamepad *gp;
++    int err;
++    u8 auth_init[] = {0xA6, 0x01, 0x00, 0x11, 0x22, 0x33};
++    u8 auth_keepalive[] = {0xA6, 0x01, 0x01, 0x01, 0x01, 0x01};
++
++    gp = devm_kzalloc(&serdev->dev, sizeof(*gp), GFP_KERNEL);
++    if (!gp)
++        return -ENOMEM;
++
++    gp->serdev = serdev;
++    serdev_device_set_drvdata(serdev, gp);
++    serdev_device_set_client_ops(serdev, &serial_analog_sticks_ops);
++
++    err = serdev_device_open(serdev);
++    if (err) {
++        dev_err(&serdev->dev, "Unable to open serial device\n");
++        return err;
++    }
++
++    serdev_device_set_baudrate(serdev, 9600);
++    serdev_device_set_flow_control(serdev, false);
++
++    gp->idev = devm_input_allocate_device(&serdev->dev);
++    if (!gp->idev) {
++        err = -ENOMEM;
++        goto err_close;
++    }
++
++    gp->idev->name = "GA36-MB Gamepad";
++    gp->idev->id.bustype = BUS_HOST;
++
++    /* Setup Analog Sticks */
++    input_set_abs_params(gp->idev, ABS_X,  0, 255, 15, 2);
++    input_set_abs_params(gp->idev, ABS_Y,  0, 255, 15, 2);
++    input_set_abs_params(gp->idev, ABS_RX, 0, 255, 15, 2);
++    input_set_abs_params(gp->idev, ABS_RY, 0, 255, 15, 2);
++
++    /* Setup Buttons */
++    input_set_capability(gp->idev, EV_KEY, BTN_DPAD_UP);
++    input_set_capability(gp->idev, EV_KEY, BTN_DPAD_DOWN);
++    input_set_capability(gp->idev, EV_KEY, BTN_DPAD_LEFT);
++    input_set_capability(gp->idev, EV_KEY, BTN_DPAD_RIGHT);
++
++    input_set_capability(gp->idev, EV_KEY, BTN_A);
++    input_set_capability(gp->idev, EV_KEY, BTN_B);
++    input_set_capability(gp->idev, EV_KEY, BTN_X);
++    input_set_capability(gp->idev, EV_KEY, BTN_Y);
++
++    input_set_capability(gp->idev, EV_KEY, BTN_TR);
++    input_set_capability(gp->idev, EV_KEY, BTN_TR2);
++    input_set_capability(gp->idev, EV_KEY, BTN_TL);
++    input_set_capability(gp->idev, EV_KEY, BTN_TL2);
++
++    input_set_capability(gp->idev, EV_KEY, BTN_THUMBR);
++    input_set_capability(gp->idev, EV_KEY, BTN_THUMBL);
++
++    input_set_capability(gp->idev, EV_KEY, BTN_START);
++    input_set_capability(gp->idev, EV_KEY, BTN_SELECT);
++    input_set_capability(gp->idev, EV_KEY, BTN_MODE);
++
++    /* Request GPIOs from Device Tree */
++    gp->gpio_up = devm_gpiod_get_optional(&serdev->dev, "dpad-up", GPIOD_IN);
++    if (IS_ERR(gp->gpio_up)) {
++        dev_err(&serdev->dev, "Failed to get \"up\" GPIO\n");
++        err = PTR_ERR(gp->gpio_up);
++        goto err_close;
++    }
++
++    gp->gpio_down = devm_gpiod_get_optional(&serdev->dev, "dpad-down", GPIOD_IN);
++    if (IS_ERR(gp->gpio_down)) {
++        dev_err(&serdev->dev, "Failed to get \"down\" GPIO\n");
++        err = PTR_ERR(gp->gpio_down);
++        goto err_close;
++    }
++
++    gp->gpio_left = devm_gpiod_get_optional(&serdev->dev, "dpad-left", GPIOD_IN);
++    if (IS_ERR(gp->gpio_left)) {
++        dev_err(&serdev->dev, "Failed to get \"left\" GPIO\n");
++        err = PTR_ERR(gp->gpio_left);
++        goto err_close;
++    }
++
++    gp->gpio_right = devm_gpiod_get_optional(&serdev->dev, "dpad-right", GPIOD_IN);
++    if (IS_ERR(gp->gpio_right)) {
++        dev_err(&serdev->dev, "Failed to get \"right\" GPIO\n");
++        err = PTR_ERR(gp->gpio_right);
++        goto err_close;
++    }
++
++    gp->gpio_a = devm_gpiod_get_optional(&serdev->dev, "btn-a", GPIOD_IN);
++    if (IS_ERR(gp->gpio_a)) {
++        dev_err(&serdev->dev, "Failed to get \"a\" GPIO\n");
++        err = PTR_ERR(gp->gpio_a);
++        goto err_close;
++    }
++
++    gp->gpio_b = devm_gpiod_get_optional(&serdev->dev, "btn-b", GPIOD_IN);
++    if (IS_ERR(gp->gpio_b)) {
++        dev_err(&serdev->dev, "Failed to get \"b\" GPIO\n");
++        err = PTR_ERR(gp->gpio_b);
++        goto err_close;
++    }
++
++    gp->gpio_x = devm_gpiod_get_optional(&serdev->dev, "btn-x", GPIOD_IN);
++    if (IS_ERR(gp->gpio_x)) {
++        dev_err(&serdev->dev, "Failed to get \"x\" GPIO\n");
++        err = PTR_ERR(gp->gpio_x);
++        goto err_close;
++    }
++
++    gp->gpio_y = devm_gpiod_get_optional(&serdev->dev, "btn-y", GPIOD_IN);
++    if (IS_ERR(gp->gpio_y)) {
++        dev_err(&serdev->dev, "Failed to get \"y\" GPIO\n");
++        err = PTR_ERR(gp->gpio_y);
++        goto err_close;
++    }
++
++    gp->gpio_rb = devm_gpiod_get_optional(&serdev->dev, "btn-rb", GPIOD_IN);
++    if (IS_ERR(gp->gpio_rb)) {
++        dev_err(&serdev->dev, "Failed to get \"rb\" GPIO\n");
++        err = PTR_ERR(gp->gpio_rb);
++        goto err_close;
++    }
++
++    gp->gpio_rt = devm_gpiod_get_optional(&serdev->dev, "btn-rt", GPIOD_IN);
++    if (IS_ERR(gp->gpio_rt)) {
++        dev_err(&serdev->dev, "Failed to get \"rt\" GPIO\n");
++        err = PTR_ERR(gp->gpio_rt);
++        goto err_close;
++    }
++
++    gp->gpio_lb = devm_gpiod_get_optional(&serdev->dev, "btn-lb", GPIOD_IN);
++    if (IS_ERR(gp->gpio_lb)) {
++        dev_err(&serdev->dev, "Failed to get \"lb\" GPIO\n");
++        err = PTR_ERR(gp->gpio_lb);
++        goto err_close;
++    }
++
++    gp->gpio_lt = devm_gpiod_get_optional(&serdev->dev, "btn-lt", GPIOD_IN);
++    if (IS_ERR(gp->gpio_lt)) {
++        dev_err(&serdev->dev, "Failed to get \"lt\" GPIO\n");
++        err = PTR_ERR(gp->gpio_lt);
++        goto err_close;
++    }
++
++    gp->gpio_thumbr = devm_gpiod_get_optional(&serdev->dev, "btn-thumbr", GPIOD_IN);
++    if (IS_ERR(gp->gpio_thumbr)) {
++        dev_err(&serdev->dev, "Failed to get \"thumbr\" GPIO\n");
++        err = PTR_ERR(gp->gpio_thumbr);
++        goto err_close;
++    }
++
++    gp->gpio_thumbl = devm_gpiod_get_optional(&serdev->dev, "btn-thumbl", GPIOD_IN);
++    if (IS_ERR(gp->gpio_thumbl)) {
++        dev_err(&serdev->dev, "Failed to get \"thumbl\" GPIO\n");
++        err = PTR_ERR(gp->gpio_thumbl);
++        goto err_close;
++    }
++
++    gp->gpio_start = devm_gpiod_get_optional(&serdev->dev, "btn-start", GPIOD_IN);
++    if (IS_ERR(gp->gpio_start)) {
++        dev_err(&serdev->dev, "Failed to get \"start\" GPIO\n");
++        err = PTR_ERR(gp->gpio_start);
++        goto err_close;
++    }
++
++    gp->gpio_select = devm_gpiod_get_optional(&serdev->dev, "btn-select", GPIOD_IN);
++    if (IS_ERR(gp->gpio_select)) {
++        dev_err(&serdev->dev, "Failed to get \"select\" GPIO\n");
++        err = PTR_ERR(gp->gpio_select);
++        goto err_close;
++    }
++
++    gp->gpio_fn = devm_gpiod_get_optional(&serdev->dev, "btn-fn", GPIOD_IN);
++    if (IS_ERR(gp->gpio_fn)) {
++        dev_err(&serdev->dev, "Failed to get \"fn\" GPIO\n");
++        err = PTR_ERR(gp->gpio_fn);
++        goto err_close;
++    }
++
++
++    err = input_register_device(gp->idev);
++    if (err) {
++        dev_err(&serdev->dev, "Failed to register input device\n");
++        goto err_close;
++    }
++
++    /* Start the GPIO polling loop */
++    INIT_DELAYED_WORK(&gp->poll_work, gamepad_poll);
++    schedule_delayed_work(&gp->poll_work, msecs_to_jiffies(16));
++
++    /* Send auth and then keepalive packets to the secondary MCU via serial */
++    serdev_device_write_buf(serdev, auth_init, sizeof(auth_init));
++    msleep(100);
++    serdev_device_write_buf(serdev, auth_keepalive, sizeof(auth_keepalive));
++
++    dev_info(&serdev->dev, "GA36-MB Gamepad Driver Initialized\n");
++    return 0;
++
++err_close:
++    serdev_device_close(serdev);
++    return err;
++}
++
++static void gamepad_remove(struct serdev_device *serdev)
++{
++    struct gamepad *gp = serdev_device_get_drvdata(serdev);
++
++    cancel_delayed_work_sync(&gp->poll_work);
++
++    serdev_device_close(serdev);
++}
++
++static const struct of_device_id gamepad_of_match[] = {
++    { .compatible = "ga36mb,ga36-gamepad" },
++    { }
++};
++MODULE_DEVICE_TABLE(of, gamepad_of_match);
++
++static struct serdev_device_driver udt_gamepad_driver = {
++    .driver = {
++        .name = "ga36-gamepad",
++        .of_match_table = gamepad_of_match,
++    },
++    .probe = gamepad_probe,
++    .remove = gamepad_remove,
++};
++module_serdev_device_driver(udt_gamepad_driver);
++
++MODULE_AUTHOR("Jeremy Clark");
++MODULE_DESCRIPTION("GA36-MB Gamepad Driver");
++MODULE_LICENSE("GPL");
+-- 
+2.43.0
+

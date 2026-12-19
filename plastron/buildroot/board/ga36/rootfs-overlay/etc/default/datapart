@@ -1,0 +1,6 @@
+# The GA36-MB's card, for board/px2/rootfs-overlay/etc/init.d/datapart: the
+# games partition ZyperOS keeps its folder on, the card check's report beside
+# ZyperOS's own logs, and its boot partition's label (board/ga36/genimage.cfg).
+DATA_LABEL=ZYPEROS
+CHECK_LOG=.userdata/ga36/logs/card-check.txt
+BOOT_LABEL=GA36BOOT

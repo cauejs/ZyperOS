@@ -1,0 +1,13 @@
+The GA36-MB's device trees (Allwinner A33).
+
+ga36mb.dtsi, ga36mb-a33.dtsi, panel-1.dtsi and panel-2.dtsi are goodluckOS's
+(https://github.com/CodeZombie/goodluckOS, kernel/dts, at
+b0ced460d6145b75c11cf87cfa79f0fdd10eb88f, GPL-2.0), unchanged. goodluckOS
+read them from the stock card's script.bin and its BSP kernel modules.
+
+sun8i-a33-ga36-panel1-zyperos.dts and sun8i-a33-ga36-panel2-zyperos.dts are
+ZyperOS's, one per panel. The two panels the GA36-MB ships with take two
+init sequences in the panel driver (patches/linux/0100), chosen by the
+tree's panel-id; nothing on the board tells them apart yet, so the card
+carries one tree and a tester tries the other if the screen stays dark
+(docs/devices/ga36.md).

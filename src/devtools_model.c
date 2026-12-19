@@ -237,6 +237,9 @@ static bool no_run(void) { return false; }
 static bool shot(app *a, const char *what)
 {
 	if (strcmp(what, "model") && strcmp(what, "model-lit")) return false;
+	/* A handheld with no drawing of its own yet has no key to light:
+	 * said, so tools/devtools-shot-check.py holds its page to that line */
+	if (!plat_profile()->model) fprintf(stderr, "devtools: model: none\n");
 	enter();
 	g_md.deg = -24.0f;
 	g_md.pitch = 8.0f;

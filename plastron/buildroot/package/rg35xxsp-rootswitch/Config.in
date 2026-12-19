@@ -1,6 +1,5 @@
 config BR2_PACKAGE_RG35XXSP_ROOTSWITCH
 	bool "rg35xxsp-rootswitch"
-	depends on BR2_aarch64
 	help
 	  The RG35XX SP's initramfs program, /rdinit: it mounts the slot's
 	  squashfs root, which the boot script names on the kernel's line
@@ -9,3 +8,5 @@ config BR2_PACKAGE_RG35XXSP_ROOTSWITCH
 	  the partitions' names, to find the root by, and a games partition
 	  to put a new root on. Built static;
 	  board/rg35xxsp/post-image.sh packs it into initramfs.cpio.gz.
+	  The GA36-MB's MBR card boots the same way (board/ga36), on
+	  32-bit ARM: plain C, it builds for either.

@@ -15,8 +15,8 @@
 #ifndef ZYPEROS_DEVICE_HANDHELDS_H
 #define ZYPEROS_DEVICE_HANDHELDS_H
 
-#define ZY_HANDHELDS(X) X(pixel2) X(brick) X(smartpro) X(r36s) X(rg35xxsp) X(g350) X(smartpros) X(r36splus) X(r36h) X(rgb20s) X(brickpro) X(r46h)
-#define ZY_IMAGES(X) X(pixel2) X(brick) X(smartpro) X(r36s) X(rg35xxsp) X(g350) X(smartpros)
+#define ZY_HANDHELDS(X) X(pixel2) X(brick) X(smartpro) X(r36s) X(rg35xxsp) X(g350) X(smartpros) X(ga36) X(r36splus) X(r36h) X(rgb20s) X(brickpro) X(r46h)
+#define ZY_IMAGES(X) X(pixel2) X(brick) X(smartpro) X(r36s) X(rg35xxsp) X(g350) X(smartpros) X(ga36)
 #define ZY_CARRIED_BY_pixel2(X)
 #define ZY_CARRIED_BY_brick(X) X(brickpro)
 #define ZY_CARRIED_BY_smartpro(X)
@@ -24,5 +24,6 @@
 #define ZY_CARRIED_BY_rg35xxsp(X)
 #define ZY_CARRIED_BY_g350(X)
 #define ZY_CARRIED_BY_smartpros(X)
+#define ZY_CARRIED_BY_ga36(X)
 
 #endif

@@ -197,6 +197,22 @@ sh "$ROOT/mk/core-stamp.sh" check "$VENDOR_DIR" ||
 # at every switch (mk/libco-aarch64.sh)
 sh "$ROOT/mk/libco-aarch64.sh" scan "$VENDOR_DIR/cores/"*.so ||
 	{ echo "payload: a core in $VENDOR_DIR has libco's old co_switch" >&2; exit 1; }
+# ...and every core built for the device's architecture (its build's
+# ZYDEV_ARCH: aarch64, or armhf on the GA36-MB's 32-bit A33). The prebuilt
+# cores are aarch64; one on a 32-bit system fails to dlopen when its game
+# starts, so the card is refused here instead. ELF's e_machine, bytes 18
+# and 19: 183 is AArch64, 40 is ARM.
+ARCH=$(sed -n 's/^ZYDEV_ARCH = *//p' "$DEVFILE")
+case $ARCH in
+aarch64) want_machine=183 ;;
+armhf) want_machine=40 ;;
+*) echo "payload: $DEVICE's build names no architecture payload.sh knows ($ARCH)" >&2; exit 1 ;;
+esac
+for so in "$VENDOR_DIR/cores/"*.so; do
+	m=$(od -An -tu2 -j18 -N2 "$so" | tr -d ' ')
+	[ "$m" = "$want_machine" ] ||
+		{ echo "payload: $so is not built for $ARCH ($DEVICE's architecture): set VENDOR_DIR to its cores" >&2; exit 1; }
+done
 cp "$VENDOR_DIR/cores/"*.so "$P/cores/"
 # ScummVM's engine data and GUI theme, from mk/build-scummvm.sh with its core.
 # The core reads them from Bios/scummvm, which launch.sh fills from here: a
