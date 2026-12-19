@@ -121,6 +121,28 @@ Fonts license, with DejaVu's changes in the public domain), for the text Java
 draws on a system without fontconfig; its license is beside it,
 `lib/fonts/LICENSE-DejaVu`.
 
+### The 32-bit cores (the GA36-MB)
+
+A 32-bit card (the GA36-MB's, `armhf`) carries the same cores as the table
+above, from the same sources at the same commits with the same patches,
+built for armhf by `mk/build-armhf-cores.sh` into `vendor-armhf/`, not by
+the buildbot; the systems that need GPU frames (the Dreamcast, NAOMI,
+Atomiswave, N64, PSP, Saturn) have none. Two changes of ZyperOS's for that
+build alone: `mk/patches/armhf/gw-version.patch` (gw-libretro, zlib, as
+the code it changes) and, in ScummVM's copy of libretro-common, its
+`libco/armeabi.c` replaced by libretro-common 0dba360's
+(`mk/patches/armhf/libco-armeabi-vfp.patch`, public domain, as libco).
+
+Its J2ME runtime, `freej2me_plus_runtime_linux-arm.tar.gz`, is made with
+jlink from Ubuntu 24.04's OpenJDK 21.0.13 for armhf (`openjdk-21-jdk-headless`
+21.0.13.1+2-1~24.04.1), the same modules and the same font as the one above.
+Ubuntu's OpenJDK takes FreeType (FreeType License or GPL-2.0), HarfBuzz
+(MIT), libjpeg-turbo (IJG and BSD-3-Clause), Little CMS (MIT) and the
+libraries those use (GLib, LGPL-2.1-or-later; Graphite2, LGPL-2.1-or-later
+or MPL; PCRE2, BSD-3-Clause; libpng, libpng; Brotli, MIT; bzip2, its own)
+from the system, so the runtime carries Ubuntu's builds of them in its
+`lib/`, each package's copyright file in `legal/ubuntu/`.
+
 ### OpenBOR
 
 `ZyperOS/openbor/OpenBOR` on the Pixel 2's card is OpenBOR, a program of its

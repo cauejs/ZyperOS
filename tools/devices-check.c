@@ -1337,6 +1337,14 @@ static void builds(void)
 			bool carried = false;
 			int j;
 
+			/* An image whose payload carries no core for the systems that
+			 * need GPU frames (no_gpu_frames, mk/payload.sh) runs no
+			 * handheld that gives them */
+			if (b && b->no_gpu_frames) {
+				snprintf(what, sizeof what, "%s: its image carries no core for GPU frames, and it gives none "
+				         "(gpu_frames)", d->id);
+				ck(!d->gpu_frames, what);
+			}
 			if (b && b->id && strcmp(b->id, d->id)) {
 				char at[40];
 

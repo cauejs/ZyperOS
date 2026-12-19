@@ -270,8 +270,16 @@ smartpro-bootloader: volume
 # which make ga36-card puts in from a copy of the first 128 MiB of the
 # stock card, STOCK=, never kept in this repository:
 #   make ga36-card STOCK=ga36-stock-128M.img  ->  out/ga36-card.img
+# Its cores are 32-bit, from ZyperOS's mk/build-armhf-cores.sh, in
+# vendor-armhf/ beside vendor/ (GA36_VENDOR): mounted where the aarch64
+# cores are for the other images. mk/payload.sh refuses a core of another
+# architecture, and a card missing one.
+GA36_VENDOR ?= $(or $(ZYPEROS_MAIN),$(ZYPEROS_SRC))/vendor-armhf
 ga36: builder volume
-	docker run --rm -t --cpuset-cpus=$(or $(GA36_CPUS),0-3) $(STAMP) -v $(CURDIR):/src:ro $(SOURCES) \
+	@[ -d "$(GA36_VENDOR)/cores" ] || \
+		{ echo "no 32-bit cores in $(GA36_VENDOR): run ZyperOS's mk/build-armhf-cores.sh first" >&2; exit 1; }
+	docker run --rm -t --cpuset-cpus=$(or $(GA36_CPUS),0-3) $(STAMP) -v $(CURDIR):/src:ro \
+		$(patsubst $(ZYPEROS_VENDOR):%,$(GA36_VENDOR):%,$(SOURCES)) \
 		-v $(VOLUME):/work $(IMAGE) env FLAVOR=ga36 sh /src/scripts/build.sh $(GA36_TARGET)
 	$(if $(GA36_TARGET),,$(MAKE) copy-out OUTPUT=output-ga36 CARD=ga36-sdcard.img)
 

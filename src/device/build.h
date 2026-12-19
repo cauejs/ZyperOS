@@ -14,6 +14,8 @@
  * launcher never links this: it is the build's, and keeping it out keeps the
  * launcher's own binary the same. No SDL. */
 
+#include <stdbool.h>
+
 /* The programs a device's payload carries beside the launcher, MP4 and
  * Diatom (mk/payload.sh), in the order config/device/<id>.mk lists them */
 typedef enum {
@@ -60,6 +62,13 @@ typedef struct {
 	 * runs the R36S Plus. NULL for 1024x768, the Brick's.
 	 * tools/shaderdemo-check.py holds it to the profiles */
 	const char *shaderdemo;
+	/* No handheld this image carries gives a core GPU frames (the
+	 * profiles' gpu_frames all false: the GA36-MB's Lima has OpenGL ES 2.0
+	 * alone). The systems config/systems.cfg's needs lines give
+	 * "gpu-frames" leave its home (src/shelfbuild.c), so its payload
+	 * carries no core for them alone (mk/payload.sh).
+	 * tools/devices-check.c holds it to the profiles */
+	bool no_gpu_frames;
 } dev_build;
 
 /* Each image's, device_build_<id> in src/device/<id>_build.c, for every

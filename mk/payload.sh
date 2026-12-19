@@ -204,8 +204,8 @@ sh "$ROOT/mk/libco-aarch64.sh" scan "$VENDOR_DIR/cores/"*.so ||
 # and 19: 183 is AArch64, 40 is ARM.
 ARCH=$(sed -n 's/^ZYDEV_ARCH = *//p' "$DEVFILE")
 case $ARCH in
-aarch64) want_machine=183 ;;
-armhf) want_machine=40 ;;
+aarch64) want_machine=183 jre=linux-arm64 ;;
+armhf) want_machine=40 jre=linux-arm ;;
 *) echo "payload: $DEVICE's build names no architecture payload.sh knows ($ARCH)" >&2; exit 1 ;;
 esac
 for so in "$VENDOR_DIR/cores/"*.so; do
@@ -244,12 +244,15 @@ fi
 # from mk/build-freej2me.sh with its core. The core reads them from Bios/,
 # which launch.sh fills from here: a payload cannot write Bios/ over a
 # player's card, and a ZyperOS update brings them along with their core.
+# The runtime is the architecture's, by the name the core asks for
+# (RUNTIME_PLATFORM in upstream's src/libretro/bundled_jre.c): linux-arm64,
+# or linux-arm for a 32-bit core.
 if [ -f "$P/cores/freej2me_plus_libretro.so" ]; then
-	[ -f "$VENDOR_DIR/freej2me/.pin" ] ||
-		{ echo "payload: FreeJ2ME-Plus's app and runtime are missing; run mk/build-freej2me.sh" >&2; exit 1; }
+	[ -f "$VENDOR_DIR/freej2me/.pin" ] && [ -f "$VENDOR_DIR/freej2me/freej2me_plus_runtime_$jre.tar.gz" ] ||
+		{ echo "payload: FreeJ2ME-Plus's app and $jre runtime are missing; run mk/build-freej2me.sh (mk/build-armhf-cores.sh for armhf)" >&2; exit 1; }
 	mkdir -p "$P/freej2me"
 	cp "$VENDOR_DIR/freej2me/freej2me_plus-lr.jar" \
-	   "$VENDOR_DIR/freej2me/freej2me_plus_runtime_linux-arm64.tar.gz" \
+	   "$VENDOR_DIR/freej2me/freej2me_plus_runtime_$jre.tar.gz" \
 	   "$VENDOR_DIR/freej2me/.pin" "$P/freej2me/"
 fi
 
@@ -265,8 +268,17 @@ missing=
 # launch.sh, which runs a script instead of Diatom. A shelf can list several
 # cores, comma separated (the Dreamcast: flycast2021 and Flycast 2.7's
 # script), and each libretro one of them must be here.
-for core in $(awk -F'|' '$1=="sys"{n=split($4, c, ","); for (i = 1; i <= n; i++) {
-                  gsub(/^[ \t]+|[ \t]+$/,"",c[i]); if (c[i] != "port" && c[i] !~ /^run:/) print c[i] } }' \
+# A device whose image gives no core GPU frames (its build's
+# ZYDEV_GPU_FRAMES = no, src/device/build.h) shows no system systems.cfg's
+# needs lines give "gpu-frames" (src/shelfbuild.c), so it needs no core for
+# them alone: the GA36-MB's Lima has OpenGL ES 2.0 and no more.
+NO_GPU_FRAMES=$(sed -n 's/^ZYDEV_GPU_FRAMES = *no$/1/p' "$DEVFILE")
+for core in $(awk -F'|' -v nogpu="$NO_GPU_FRAMES" '
+              $1=="needs" && $3=="gpu-frames" { gpu[$2] = 1; next }
+              $1=="sys" { sys[++ns] = $0 }
+              END { for (s = 1; s <= ns; s++) { split(sys[s], f, "|"); if (nogpu && (f[5] in gpu)) continue
+                    n=split(f[4], c, ","); for (i = 1; i <= n; i++) {
+                  gsub(/^[ \t]+|[ \t]+$/,"",c[i]); if (c[i] != "port" && c[i] !~ /^run:/) print c[i] } } }' \
               "$ROOT/config/systems.cfg" | sort -u); do
 	[ -f "$P/cores/${core}_libretro.so" ] || missing="$missing $core"
 done

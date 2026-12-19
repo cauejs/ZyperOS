@@ -1,0 +1,30 @@
+gw (libretro/gw-libretro dddc9d5): link it.
+
+Upstream's 7c37e8d ("Just set it to git and be done with it") and dddc9d5
+define gw_version (and gw_hithash) in src/libretro.c, while
+Makefile.libretro still makes src/version.c from etc/version.c.templ, which
+defines gw_version too. Two initialised definitions of one symbol: ld refuses
+the link ("multiple definition of `gw_version'") on every platform.
+
+The aarch64 core ZyperOS fetches (the buildbot's, mk/fetch-vendor.sh) has
+neither of libretro.c's strings ("git", "abcde1234") and carries version.c's
+"1.6.3" and commit hash: it is this, libretro.c using version.c's
+definition. So this core reports what that one does.
+
+ZyperOS builds this core from source only for armhf
+(mk/build-armhf-cores.sh), so the patch is under mk/patches/armhf/.
+
+diff --git a/src/libretro.c b/src/libretro.c
+index 99dd5df..0c32f49 100644
+--- a/src/libretro.c
++++ b/src/libretro.c
+@@ -187,8 +187,7 @@ char* getenv( const char* name )
+ 
+ /*---------------------------------------------------------------------------*/
+ 
+-const char* gw_version = "git";
+-const char* gw_hithash = "abcde1234";
++extern const char* gw_version; /* src/version.c, made from etc/version.c.templ */
+ 
+ void retro_get_system_info( struct retro_system_info* info )
+ {
