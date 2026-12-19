@@ -59,6 +59,15 @@
  *                     Mali) and its window surface, on its portrait 720x1280
  *                     panel turned, as the Pixel 2's is, to a 1280x720
  *                     surface: the Smart Pro's scale, 720 / 912.
+ *   -DUPRIGHT_GA36    the GA36-MB's: the Pixel 2's port (port/ga36.c is
+ *                     port/pixel2.c with its keys) on its 640x480 panel,
+ *                     landscape as it scans, on OpenGL ES 2.0 alone, as
+ *                     Mesa's Lima has it on its Mali-400: an ES 2 config and
+ *                     context, the shaders as GLSL ES 1.00 and no texture
+ *                     swizzle (port/gles_compat.h). No GPU core's frames:
+ *                     its profile has none (gpu_frames). With
+ *                     -DUPRIGHT_NO_UNPACK_SUBIMAGE, as a driver without
+ *                     EXT_unpack_subimage: a frame's rows go up one by one.
  *
  * With PRESENT_TOP_DOWN where the port defines it. On each target: a frame
  * at Nearest to the pixel, at every other filter its bright corner where it
@@ -93,12 +102,16 @@
 #define UPRIGHT_BRICK
 #endif
 #if defined(UPRIGHT_R36S) || defined(UPRIGHT_G350) || defined(UPRIGHT_RG35XXSP) || defined(UPRIGHT_R36SPLUS) || defined(UPRIGHT_R36H) || \
-	defined(UPRIGHT_RGB20S) || defined(UPRIGHT_SMARTPROS) || defined(UPRIGHT_R46H)
+	defined(UPRIGHT_RGB20S) || defined(UPRIGHT_SMARTPROS) || defined(UPRIGHT_R46H) || defined(UPRIGHT_GA36)
 #define UPRIGHT_PIXEL2
+#endif
+/* The GA36-MB's GPU has OpenGL ES 2.0 alone */
+#ifdef UPRIGHT_GA36
+#define UPRIGHT_GLES2
 #endif
 
 #if defined(UPRIGHT_BRICK) == defined(UPRIGHT_PIXEL2)
-#error "build it as one port: -DUPRIGHT_BRICK, -DUPRIGHT_SMARTPRO, -DUPRIGHT_PIXEL2, -DUPRIGHT_R36S, -DUPRIGHT_G350, -DUPRIGHT_RG35XXSP, -DUPRIGHT_R36SPLUS, -DUPRIGHT_R36H, -DUPRIGHT_RGB20S, -DUPRIGHT_R46H, -DUPRIGHT_BRICKPRO or -DUPRIGHT_SMARTPROS"
+#error "build it as one port: -DUPRIGHT_BRICK, -DUPRIGHT_SMARTPRO, -DUPRIGHT_PIXEL2, -DUPRIGHT_R36S, -DUPRIGHT_G350, -DUPRIGHT_RG35XXSP, -DUPRIGHT_R36SPLUS, -DUPRIGHT_R36H, -DUPRIGHT_RGB20S, -DUPRIGHT_R46H, -DUPRIGHT_BRICKPRO, -DUPRIGHT_SMARTPROS or -DUPRIGHT_GA36"
 #endif
 
 /* Each one's panel and surface, its glass's lit height in micrometres as
@@ -187,6 +200,14 @@
 #define SURF_H  720
 #define LIT_UM  61800
 #define UNIT_S  (720.0f / 912.0f)
+#elif defined(UPRIGHT_GA36)
+#define PORT_NAME "ga36"
+#define PANEL_W 640
+#define PANEL_H 480
+#define SURF_W  640
+#define SURF_H  480
+#define LIT_UM  52500
+#define UNIT_S  (480.0f / 768.0f)
 #elif defined(UPRIGHT_R46H)
 #define PORT_NAME "r46h"
 #define PANEL_W 1024
@@ -342,14 +363,23 @@ static void show_frame(void)
 #define PRESENT_SWAP()   gl_drawn()
 #define PORT_FN(n)       gl_##n
 #else
+/* OpenGL ES 2.0 alone, as pixel2.c's gl_start settles on where EGL has
+ * nothing newer: llvmpipe has 3.0, so the test asks for 2.0 itself */
+#ifdef UPRIGHT_GLES2
+#define UPRIGHT_ES_BIT EGL_OPENGL_ES2_BIT
+#define UPRIGHT_ES     2
+#else
+#define UPRIGHT_ES_BIT EGL_OPENGL_ES3_BIT
+#define UPRIGHT_ES     3
+#endif
 static bool gl_start(void)
 {
 	static const EGLint config_attribs[] = {
 		EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
 		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-		EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE
+		EGL_RENDERABLE_TYPE, UPRIGHT_ES_BIT, EGL_NONE
 	};
-	static const EGLint context_attribs[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE };
+	static const EGLint context_attribs[] = { EGL_CONTEXT_MAJOR_VERSION, UPRIGHT_ES, EGL_NONE };
 	static const EGLint pbuffer_attribs[] = { EGL_WIDTH, PANEL_W, EGL_HEIGHT, PANEL_H, EGL_NONE };
 	PFNEGLGETPLATFORMDISPLAYEXTPROC gpd =
 		(PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
@@ -373,8 +403,23 @@ static bool gl_start(void)
 	g_surface_w = SURF_W;
 	g_surface_h = SURF_H;
 	g_turned = PANEL_H > PANEL_W;
+	g_gles2 = UPRIGHT_ES == 2;
+#ifdef UPRIGHT_GLES2
+	{
+		/* What was made is 2.0, not a 3.0 that also runs 2.0's calls */
+		const char *v = (const char *)glGetString(GL_VERSION);
+
+		if (!v || strncmp(v, "OpenGL ES 2.", 12)) {
+			fprintf(stderr, "upright: asked for OpenGL ES 2.0, got %s\n", v ? v : "nothing");
+			return false;
+		}
+	}
+#endif
 
 #include "gles_objects.h"
+#ifdef UPRIGHT_NO_UNPACK_SUBIMAGE
+	g_gles2_row_length = false;
+#endif
 	return true;
 }
 
@@ -624,6 +669,7 @@ static bool capture(const char *what, const char *path, int w, int h,
 /* A GPU core's frame: drawn on its own context into the port's framebuffer
  * (diatom_port_gpu_target) as a core draws, GL's way up (its first row at
  * the top of what it draws, y = h - 1) unless top_down, then presented */
+#ifndef UPRIGHT_GLES2
 static void gpu_frame(bool top_down, diatom_rect dst, diatom_filter filter)
 {
 	const int w = PW, h = PH;
@@ -652,6 +698,7 @@ static void gpu_frame(bool top_down, diatom_rect dst, diatom_filter filter)
 	drain();
 	ck(g_shown == before + 1, "a GPU frame presented was not drawn");
 }
+#endif
 
 static void scene_state(bool lowbat, bool osd, bool hud)
 {
@@ -712,6 +759,12 @@ int main(int argc, char **argv)
 	diatom_gpu_spec spec = { 3, PW + 36, PH + 32, false, false, false };
 	size_t i;
 
+#ifdef UPRIGHT_GLES2
+	/* Mesa answers a context of 2.0 with its newest, which runs 2.0's
+	 * calls; told to, it makes 2.0 itself, as Lima has it: GLSL ES 3.00,
+	 * the texture swizzle and sized formats refused */
+	setenv("MESA_GLES_VERSION_OVERRIDE", "2.0", 1);
+#endif
 	/* The glass, as the launcher says it with a game (RUN panel_h_um=) */
 	diatom_port_panel(LIT_UM);
 	/* The thread, as brick.c's gl_ensure starts it */
@@ -737,6 +790,38 @@ int main(int argc, char **argv)
 	nearest_is("a frame at Nearest", whole(), PW, PH, pic);
 	snprintf(path, sizeof path, "%s/upright-" PORT_NAME "-capture.bmp", dir);
 	capture("a capture of a frame", path, PW, PH, pic);
+
+	/* The same picture with its rows further apart than its width, as a
+	 * core's buffer often has them, and as RGB565 */
+	{
+		static uint32_t wide[(PW + 13) * PH];
+		static uint16_t px565[(PW + 7) * PH];
+		const int before = g_shown;
+		int x, y;
+
+		for (y = 0; y < PH; y++)
+			for (x = 0; x < PW + 13; x++)
+				wide[(size_t)y * (PW + 13) + x] = x < PW ? pic(x, y, PW, PH) : 0x0000ff;
+		PORT_FN(present)(wide, PW, PH, (size_t)(PW + 13) * 4, DIATOM_PIX_XRGB8888, whole(),
+		                 DIATOM_FILTER_NEAREST);
+		drain();
+		ck(g_shown == before + 1, "a frame presented was not drawn");
+		nearest_is("a frame whose rows are further apart than its width", whole(), PW, PH, pic);
+
+		for (y = 0; y < PH; y++)
+			for (x = 0; x < PW + 7; x++) {
+				const uint32_t c = x < PW ? pic(x, y, PW, PH) : 0x0000ff;
+				px565[(size_t)y * (PW + 7) + x] =
+					(uint16_t)((c >> 19 & 0x1f) << 11 | (c >> 10 & 0x3f) << 5 | (c >> 3 & 0x1f));
+			}
+		PORT_FN(present)(px565, PW, PH, (size_t)(PW + 7) * 2, DIATOM_PIX_RGB565, whole(),
+		                 DIATOM_FILTER_NEAREST);
+		drain();
+		ck(g_shown == before + 2, "an RGB565 frame presented was not drawn");
+		nearest_is("an RGB565 frame, its rows further apart than its width", whole(), PW, PH, pic);
+		/* Back to XRGB8888 at the test's own pitch, for what follows */
+		present(PW, PH, whole(), DIATOM_FILTER_NEAREST);
+	}
 
 	/* Each other filter: the bright quarter where it belongs */
 	for (i = 0; i < sizeof filters / sizeof filters[0]; i++) {
@@ -853,7 +938,11 @@ int main(int argc, char **argv)
 	}
 
 	/* A GPU core's frames, GL's way up and top down, at Nearest to the
-	 * pixel and at a filter, a DS core's two screens, and a capture */
+	 * pixel and at a filter, a DS core's two screens, and a capture. None
+	 * on OpenGL ES 2.0 alone: that handheld's profile has none. */
+#ifdef UPRIGHT_GLES2
+	(void)spec;
+#else
 	if (!diatom_port_gpu_begin(&spec)) {
 		ck(false, "no GPU frames (diatom_port_gpu_begin)");
 	} else {
@@ -875,6 +964,7 @@ int main(int argc, char **argv)
 			ck(false, "no GPU frames top down (diatom_port_gpu_begin)");
 		}
 	}
+#endif
 
 	pthread_mutex_lock(&g_mx);
 	g_thread_stop = true;
@@ -887,7 +977,7 @@ int main(int argc, char **argv)
 #ifdef UPRIGHT_BRICK
 	       "a page of fb0, read from its start",
 #elif defined(UPRIGHT_R36S) || defined(UPRIGHT_G350) || defined(UPRIGHT_RG35XXSP) || defined(UPRIGHT_R36SPLUS) || defined(UPRIGHT_R36H) || \
-	defined(UPRIGHT_RGB20S) || defined(UPRIGHT_R46H)
+	defined(UPRIGHT_RGB20S) || defined(UPRIGHT_R46H) || defined(UPRIGHT_GA36)
 	       "the window surface, the panel as it scans",
 #else
 	       "the window surface, the portrait panel turned",
@@ -896,6 +986,11 @@ int main(int argc, char **argv)
 	       "PRESENT_TOP_DOWN"
 #else
 	       "GL's way up"
+#endif
+#ifdef UPRIGHT_NO_UNPACK_SUBIMAGE
+	       ", OpenGL ES 2.0 with no EXT_unpack_subimage"
+#elif defined(UPRIGHT_GLES2)
+	       ", OpenGL ES 2.0"
 #endif
 	       );
 	return 0;

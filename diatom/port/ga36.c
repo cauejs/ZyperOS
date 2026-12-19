@@ -23,8 +23,12 @@
  * src/device/ga36_levels.h). Its 2 dB headroom is the RK817's figure, a
  * conservative start on this codec, not a measurement.
  *
- * Lima has OpenGL ES 2.0 alone: a GPU path that asks for ES 3 finds no
- * context here (the profile's gpu_shaders and gpu_frames are off).
+ * Lima has OpenGL ES 2.0 alone, and pixel2.c's gl_start finds no 3.0 config
+ * here: the picture is drawn on 2.0 (port/gles_compat.h). Asking for 3.0
+ * alone, the first build drew nothing and every game exited at start
+ * ("no ARGB8888 EGL config", 2026-12-19). A core's own GPU drawing and the
+ * launcher's GPU shaders stay off (the profile's gpu_shaders and
+ * gpu_frames).
  *
  * Its playback route (RK_AUDIO_ROUTE, ZyperOS's src/device/ga36_route.h):
  * the A33 codec comes up with the DAC, the output mixers and the headphone

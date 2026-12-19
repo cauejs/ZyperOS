@@ -4,7 +4,7 @@
  * physically 480x640 portrait, mounted turned. Its system is plastron:
  * mainline Linux, Mesa's Panfrost, SDL2 with ALSA, no udev, no fbdev.
  *
- * Presentation is OpenGL ES 3 on a GBM surface, page-flipped through KMS by a
+ * Presentation is OpenGL ES 3 (2.0 where EGL has nothing newer) on a GBM surface, page-flipped through KMS by a
  * thread of its own. present() copies the core's frame into a latest-wins
  * mailbox and returns; the thread uploads it as a texture, draws it scaled and
  * turned in one quad, and flips at the panel's rate. That is the Brick's flip
@@ -1168,21 +1168,36 @@ static void show_frame(void)
 
 /* ==================== the presenting thread ================================= */
 
-static bool gl_start(void)
+/* The EGL config of RENDERABLE (EGL_OPENGL_ES3_BIT, _ES2_BIT) whose native
+ * format is the scanout format exactly, or NULL */
+static EGLConfig gl_config(EGLint renderable)
 {
-	static const EGLint config_attribs[] = {
+	const EGLint config_attribs[] = {
 		EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
 		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-		EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+		EGL_RENDERABLE_TYPE, renderable,
 		EGL_NONE
 	};
-	static const EGLint context_attribs[] = {
+	EGLConfig configs[64];
+	EGLint n = 0, i;
+
+	eglChooseConfig(g_egl_display, config_attribs, configs, 64, &n);
+	for (i = 0; i < n; i++) {
+		EGLint visual = 0;
+		eglGetConfigAttrib(g_egl_display, configs[i], EGL_NATIVE_VISUAL_ID, &visual);
+		if (visual == GBM_FORMAT_ARGB8888) return configs[i];
+	}
+	return NULL;
+}
+
+static bool gl_start(void)
+{
+	EGLint context_attribs[] = {
 		EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE
 	};
 	PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
 		(PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
-	EGLConfig configs[64], config = NULL;
-	EGLint n = 0, i;
+	EGLConfig config;
 
 	g_egl_display = get_platform_display
 		? get_platform_display(EGL_PLATFORM_GBM_KHR, g_gbm, NULL)
@@ -1193,17 +1208,17 @@ static bool gl_start(void)
 	}
 	eglBindAPI(EGL_OPENGL_ES_API);
 
-	/* The config whose native format is the scanout format exactly. */
-	eglChooseConfig(g_egl_display, config_attribs, configs, 64, &n);
-	for (i = 0; i < n; i++) {
-		EGLint visual = 0;
-		eglGetConfigAttrib(g_egl_display, configs[i], EGL_NATIVE_VISUAL_ID, &visual);
-		if (visual == GBM_FORMAT_ARGB8888) { config = configs[i]; break; }
-	}
+	/* OpenGL ES 3.0 where EGL has it; where it has 2.0 alone (Mesa's Lima,
+	 * on a Mali-400) the drawing is 2.0's (port/gles_compat.h). Decided by
+	 * what EGL offers, not by which device this is. */
+	config = gl_config(EGL_OPENGL_ES3_BIT);
+	g_gles2 = !config;
+	if (g_gles2) config = gl_config(EGL_OPENGL_ES2_BIT);
 	if (!config) {
 		diatom_port_log(DIATOM_LOG_ERROR, RK_PORT ": no ARGB8888 EGL config");
 		return false;
 	}
+	context_attribs[1] = g_gles2 ? 2 : 3;
 
 	g_gbm_surface = gbm_surface_create(g_gbm, (uint32_t)g_panel_w, (uint32_t)g_panel_h,
 	                                   GBM_FORMAT_ARGB8888,
@@ -1218,7 +1233,7 @@ static bool gl_start(void)
 	                                       (EGLNativeWindowType)g_gbm_surface, NULL);
 	if (g_egl_context == EGL_NO_CONTEXT || g_egl_surface == EGL_NO_SURFACE ||
 	    !eglMakeCurrent(g_egl_display, g_egl_surface, g_egl_surface, g_egl_context)) {
-		diatom_port_log(DIATOM_LOG_ERROR, RK_PORT ": no GLES 3 context");
+		port_logf(DIATOM_LOG_ERROR, RK_PORT ": no OpenGL ES %d context", context_attribs[1]);
 		return false;
 	}
 
