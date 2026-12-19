@@ -75,10 +75,13 @@ MESA3D_PX2_CONF_OPTS = \
 
 # The GPU's driver: Panfrost, with the build machine's compilers for its
 # precompiled kernels (host-mesa3d-px2, above), or Lima (Config.in), which
-# has none to precompile, so Mesa builds no OpenCL compiler for it
+# has none to precompile. Mesa's mesa-clc and precomp-compiler take enabled,
+# system or auto, and no disabled (meson.options); with auto, meson.build
+# builds the OpenCL compiler only for a driver in with_driver_using_cl or with
+# precomp-compiler=enabled, and Lima is neither, so it builds none
 ifeq ($(BR2_PACKAGE_MESA3D_PX2_LIMA),y)
 MESA3D_PX2_GPU = lima
-MESA3D_PX2_CONF_OPTS += -Dmesa-clc=disabled -Dprecomp-compiler=disabled
+MESA3D_PX2_CONF_OPTS += -Dmesa-clc=auto -Dprecomp-compiler=auto
 else
 MESA3D_PX2_GPU = panfrost
 MESA3D_PX2_DEPENDENCIES += host-mesa3d-px2

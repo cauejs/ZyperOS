@@ -17,7 +17,7 @@
 set -eu
 STOCK=$1 IMAGE=$2 OUT=$3
 END=172032
-[ "$(stat -c %s "$STOCK")" -ge $((END * 512)) ] ||
+[ "$(wc -c < "$STOCK" | tr -d ' ')" -ge $((END * 512)) ] ||
 	{ echo "ga36-card: $STOCK is shorter than the stock card's first $((END * 512)) bytes" >&2; exit 1; }
 dd if="$STOCK" bs=1 skip=8196 count=8 2>/dev/null | grep -q 'eGON.BT0' ||
 	{ echo "ga36-card: $STOCK has no Allwinner boot0 (eGON.BT0) at 8 KiB" >&2; exit 1; }
