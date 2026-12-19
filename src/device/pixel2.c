@@ -1395,6 +1395,11 @@ static void apply_volume(int v)
 	cur_vol = v;
 	ctl_write(GAIN_CTL, raw);
 	ctl_write(USB_CTL, px2_usb_raw(v));
+#ifdef RK_AUDIO_STATE
+	/* A board still being brought up logs its sound's state here
+	 * (the GA36-MB's), each time a level is written */
+	RK_AUDIO_STATE("a level written");
+#endif
 }
 
 /* alsa-lib makes the USB control itself the first time something plays
