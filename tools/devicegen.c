@@ -46,7 +46,7 @@ static int write_mk(const char *dir, const dev_build *b)
 	fprintf(f, "\n");
 	if (b->sticks) fprintf(f, "ZYDEV_STICKS = %s\n", b->sticks);
 	if (b->shaderdemo) fprintf(f, "ZYDEV_SHADERDEMO = %s\n", b->shaderdemo);
-	if (b->no_gpu_frames) fprintf(f, "ZYDEV_GPU_FRAMES = no\n");
+	if (b->gles2_only) fprintf(f, "ZYDEV_GLES = 2\n");
 	return fclose(f) != 0;
 }
 

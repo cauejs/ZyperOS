@@ -88,10 +88,15 @@ const device_profile device_profile_ga36 = {
 	 * (profile.h) */
 	.model = NULL,
 	.bluetooth = false,     /* no radio on the board */
-	/* Lima on the Mali-400 has OpenGL ES 2.0 alone: the GPU paths are
-	 * off until they are tried on one */
+	/* Lima on the Mali-400 has OpenGL ES 2.0 alone. The launcher's GPU
+	 * shaders are off until they are tried on one. A core's own GPU
+	 * drawing on ES 2 is on: Diatom's GPU frames make an ES 2 context
+	 * where 3 is not there (port/gles_gpu.h), ParallelN64's Glide64 is
+	 * ES 2 (mk/build-armhf-cores.sh), and a core that needs ES 3 has no
+	 * shelf here (gpu_frames_gles2) */
 	.gpu_shaders = false,
-	.gpu_frames = false,
+	.gpu_frames = true,
+	.gpu_frames_gles2 = true,
 	.speaker_mono = true,   /* one speaker, one amplifier (PH9) */
 	.fn_switch = false,
 	/* Two card slots (goodluckOS's TF-2 support, its tree's mmc1); the

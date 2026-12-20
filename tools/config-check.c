@@ -257,6 +257,10 @@ int main(void)
 	      "needs|NAM|gpu-frames\n"
 	      "needs|LOW|teleporter\n"
 	      "needs|NOPE|gpu-frames\n"
+	      "gles|es3core|3\n"
+	      "gles|es2core|2\n"
+	      "arch|es3core|aarch64\n"
+	      "arch|twoarch|aarch64,armhf\n"
 	      "frameskip|WRD|late\n"
 	      "frameskip|BLK|always\n"
 	      "es|NAM|famicom, fds\n"
@@ -324,6 +328,13 @@ int main(void)
 		   "a need the launcher does not know is none, and changes nothing else");
 		s = find(&c, "Late");
 		ck(s && !s->needs_gpu_frames, "a system with no needs line needs nothing");
+		ck(cfg_core_gles(&c, "es3core") == 3 && cfg_core_gles(&c, "es2core") == 2 &&
+		   cfg_core_gles(&c, "nobody") == 2,
+		   "gles| says a core draws on OpenGL ES 3; a core with no line is ES 2");
+		ck(cfg_core_built(&c, "es3core", "aarch64") && !cfg_core_built(&c, "es3core", "armhf") &&
+		   cfg_core_built(&c, "twoarch", "armhf") && cfg_core_built(&c, "nobody", "armhf") &&
+		   cfg_core_built(&c, "es3core", NULL),
+		   "arch| names the architectures a core is built for; no line, or no architecture, is every one");
 		cfg_run_keys(find(&c, "Named"), false, NULL, keys, (int)sizeof keys);
 		ck(!strcmp(keys, "power=medium"), "a need is no RUN key");
 

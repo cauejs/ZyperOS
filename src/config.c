@@ -203,6 +203,24 @@ bool cfg_load_systems(const char *path, systems_cfg *out)
 			}
 			continue;
 		}
+		if (n == 3 && (!strcmp(fld[0], "gles") || !strcmp(fld[0], "arch"))) {
+			cfg_core_need *c = NULL;
+			int i;
+
+			for (i = 0; i < out->ncore_needs; i++)
+				if (!strcmp(out->core_needs[i].core, fld[1])) c = &out->core_needs[i];
+			if (!c && out->ncore_needs < CFG_CORE_NEEDS) {
+				c = &out->core_needs[out->ncore_needs++];
+				snprintf(c->core, sizeof c->core, "%s", fld[1]);
+				c->gles = 2;
+			}
+			if (!c) continue;
+			if (!strcmp(fld[0], "gles"))
+				c->gles = !strcmp(fld[2], "3") ? 3 : 2;
+			else
+				snprintf(c->arch, sizeof c->arch, "%s", fld[2]);
+			continue;
+		}
 		if (n == 3 && (!strcmp(fld[0], "power") || !strcmp(fld[0], "map") || !strcmp(fld[0], "pace") ||
 		               !strcmp(fld[0], "controller") || !strcmp(fld[0], "stick") ||
 		               !strcmp(fld[0], "lstick") ||
@@ -387,6 +405,45 @@ static bool list_at(const char *p, int i, char *out, int cap)
 bool cfg_core_at(const system_cfg *s, int i, char *out, int cap)
 {
 	return list_at(s->cores, i, out, cap);
+}
+
+static const cfg_core_need *core_need(const systems_cfg *c, const char *core)
+{
+	int i;
+
+	for (i = 0; c && core && i < c->ncore_needs; i++)
+		if (!strcmp(c->core_needs[i].core, core)) return &c->core_needs[i];
+	return NULL;
+}
+
+int cfg_core_gles(const systems_cfg *c, const char *core)
+{
+	const cfg_core_need *n = core_need(c, core);
+
+	return n ? n->gles : 2;
+}
+
+bool cfg_core_built(const systems_cfg *c, const char *core, const char *arch)
+{
+	const cfg_core_need *n = core_need(c, core);
+	char one[32];
+	int k;
+
+	if (!arch || !n || !n->arch[0]) return true;
+	for (k = 0; list_at(n->arch, k, one, sizeof one); k++)
+		if (!strcmp(one, arch)) return true;
+	return false;
+}
+
+const char *cfg_build_arch(void)
+{
+#if defined(__linux__) && defined(__aarch64__)
+	return "aarch64";
+#elif defined(__linux__) && defined(__arm__)
+	return "armhf";
+#else
+	return NULL;
+#endif
 }
 
 bool cfg_es_at(const system_cfg *s, int i, char *out, int cap)

@@ -268,17 +268,23 @@ missing=
 # launch.sh, which runs a script instead of Diatom. A shelf can list several
 # cores, comma separated (the Dreamcast: flycast2021 and Flycast 2.7's
 # script), and each libretro one of them must be here.
-# A device whose image gives no core GPU frames (its build's
-# ZYDEV_GPU_FRAMES = no, src/device/build.h) shows no system systems.cfg's
-# needs lines give "gpu-frames" (src/shelfbuild.c), so it needs no core for
-# them alone: the GA36-MB's Lima has OpenGL ES 2.0 and no more.
-NO_GPU_FRAMES=$(sed -n 's/^ZYDEV_GPU_FRAMES = *no$/1/p' "$DEVFILE")
-for core in $(awk -F'|' -v nogpu="$NO_GPU_FRAMES" '
-              $1=="needs" && $3=="gpu-frames" { gpu[$2] = 1; next }
+# A core systems.cfg says ZyperOS builds for other architectures alone (an
+# arch line), or that draws on OpenGL ES 3 (a gles line) where every
+# handheld the image carries gives GPU frames on ES 2.0 alone (its build's
+# ZYDEV_GLES = 2, src/device/build.h: the GA36-MB's Lima), is not on its
+# card: its system has no shelf there unless another of its cores draws
+# (src/shelfbuild.c).
+GLES2=$(sed -n 's/^ZYDEV_GLES = *2$/1/p' "$DEVFILE")
+for core in $(awk -F'|' -v gles2="$GLES2" -v arch="$ARCH" '
+              $1=="gles" && $3=="3" { es3[$2] = 1; next }
+              $1=="arch" { built[$2] = "," $3 ","; next }
               $1=="sys" { sys[++ns] = $0 }
-              END { for (s = 1; s <= ns; s++) { split(sys[s], f, "|"); if (nogpu && (f[5] in gpu)) continue
+              END { for (s = 1; s <= ns; s++) { split(sys[s], f, "|")
                     n=split(f[4], c, ","); for (i = 1; i <= n; i++) {
-                  gsub(/^[ \t]+|[ \t]+$/,"",c[i]); if (c[i] != "port" && c[i] !~ /^run:/) print c[i] } } }' \
+                  gsub(/^[ \t]+|[ \t]+$/,"",c[i]); if (c[i] == "port" || c[i] ~ /^run:/) continue
+                  if (gles2 && (c[i] in es3)) continue
+                  if ((c[i] in built) && index(built[c[i]], "," arch ",") == 0) continue
+                  print c[i] } } }' \
               "$ROOT/config/systems.cfg" | sort -u); do
 	[ -f "$P/cores/${core}_libretro.so" ] || missing="$missing $core"
 done

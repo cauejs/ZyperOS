@@ -28,7 +28,7 @@ const dev_build device_build_ga36 = {
 	.helpers = DEV_HELPER_ZYHOME,
 	/* Its 640x480 panel as it scans: the Shader list's pictures for it */
 	.shaderdemo = "640x480",
-	/* Lima's OpenGL ES 2.0: no GPU frames (ga36_profile.c), so no core for
-	 * the systems that need them on its card */
-	.no_gpu_frames = true,
+	/* Lima's OpenGL ES 2.0: GPU frames on ES 2 alone (ga36_profile.c), so
+	 * no core that draws on ES 3 on its card */
+	.gles2_only = true,
 };

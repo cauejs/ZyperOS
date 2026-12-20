@@ -64,8 +64,9 @@
  *                     landscape as it scans, on OpenGL ES 2.0 alone, as
  *                     Mesa's Lima has it on its Mali-400: an ES 2 config and
  *                     context, the shaders as GLSL ES 1.00 and no texture
- *                     swizzle (port/gles_compat.h). No GPU core's frames:
- *                     its profile has none (gpu_frames). With
+ *                     swizzle (port/gles_compat.h). A GPU core's frames
+ *                     on an ES 2 context (its profile's gpu_frames_gles2).
+ *                     With
  *                     -DUPRIGHT_NO_UNPACK_SUBIMAGE, as a driver without
  *                     EXT_unpack_subimage: a frame's rows go up one by one.
  *
@@ -669,7 +670,6 @@ static bool capture(const char *what, const char *path, int w, int h,
 /* A GPU core's frame: drawn on its own context into the port's framebuffer
  * (diatom_port_gpu_target) as a core draws, GL's way up (its first row at
  * the top of what it draws, y = h - 1) unless top_down, then presented */
-#ifndef UPRIGHT_GLES2
 static void gpu_frame(bool top_down, diatom_rect dst, diatom_filter filter)
 {
 	const int w = PW, h = PH;
@@ -698,7 +698,6 @@ static void gpu_frame(bool top_down, diatom_rect dst, diatom_filter filter)
 	drain();
 	ck(g_shown == before + 1, "a GPU frame presented was not drawn");
 }
-#endif
 
 static void scene_state(bool lowbat, bool osd, bool hud)
 {
@@ -938,11 +937,12 @@ int main(int argc, char **argv)
 	}
 
 	/* A GPU core's frames, GL's way up and top down, at Nearest to the
-	 * pixel and at a filter, a DS core's two screens, and a capture. None
-	 * on OpenGL ES 2.0 alone: that handheld's profile has none. */
+	 * pixel and at a filter, a DS core's two screens, and a capture. On
+	 * OpenGL ES 2.0 alone, an ES 2 core's (the N64's ParallelN64 on the
+	 * GA36-MB's Lima) on an ES 2 context. */
 #ifdef UPRIGHT_GLES2
-	(void)spec;
-#else
+	spec.major = 2;
+#endif
 	if (!diatom_port_gpu_begin(&spec)) {
 		ck(false, "no GPU frames (diatom_port_gpu_begin)");
 	} else {
@@ -964,7 +964,6 @@ int main(int argc, char **argv)
 			ck(false, "no GPU frames top down (diatom_port_gpu_begin)");
 		}
 	}
-#endif
 
 	pthread_mutex_lock(&g_mx);
 	g_thread_stop = true;

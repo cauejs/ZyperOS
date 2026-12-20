@@ -83,7 +83,8 @@ PORTS = {"brick": ("diatom/port/brick.c", "UPRIGHT_BRICK"),
          # has OpenGL ES 2.0 alone: drawn on 2.0 (diatom/port/gles_compat.h)
          "ga36": ("diatom/port/pixel2.c", "UPRIGHT_GA36")}
 # Handhelds whose Diatom draws on OpenGL ES 2.0 (the drawing's every
-# picture, with no GPU shaders or GPU frames in their profile), run as
+# picture and a GPU core's frames on an ES 2 context, with no GPU shaders
+# in their profile), run as
 # well as those with GPU shaders, each also as a driver without
 # EXT_unpack_subimage would (a frame's rows uploaded one by one)
 GLES2 = {"ga36"}

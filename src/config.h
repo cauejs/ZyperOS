@@ -108,8 +108,9 @@ typedef struct {
 	 * `rumble|tag|percent` line; sent to Diatom with RUN. */
 	int  rumble;
 	/* Its cores draw with the GPU: no shelf on a device without GPU frames
-	 * (plat_gpu_frames), and its games refused there with the reason. From
-	 * a `needs|tag|gpu-frames` line. */
+	 * (plat_gpu_frames), nor where none of its cores is built for this
+	 * architecture and draws on the OpenGL ES the device has (the gles and
+	 * arch lines, src/shelfbuild.c). From a `needs|tag|gpu-frames` line. */
 	bool needs_gpu_frames;
 	/* A frame that starts late is run undrawn, at 1x too, where the core can
 	 * leave a frame's drawing out (Diatom's RUN frameskip=late): the PSP's.
@@ -187,12 +188,38 @@ typedef struct {
 	unsigned bytes[CFG_BIOS_SIZES];
 } cfg_firmware;
 
+/* What a core that draws with the GPU needs beyond GPU frames, by its name:
+ * a `gles|core|3` line for one whose OpenGL ES drawing is ES 3 (an ES 2
+ * core runs on either, and a core with no line is one), and an
+ * `arch|core|names` line for one ZyperOS builds for those architectures
+ * alone (aarch64, armhf; commas between), so a card of another has no
+ * build of it. Read by mk/payload.sh too, which leaves such a core off a
+ * card that could not run it. */
+#define CFG_CORE_NEEDS 16
+typedef struct {
+	char core[40];
+	int  gles;          /* 3, or 2 for none said */
+	char arch[32];      /* "" for every architecture */
+} cfg_core_need;
+
 typedef struct {
 	system_cfg systems[CFG_MAX_SYSTEMS];
 	int count;
 	cfg_firmware firmware[CFG_FIRMWARE];
 	int nfirmware;
+	cfg_core_need core_needs[CFG_CORE_NEEDS];
+	int ncore_needs;
 } systems_cfg;
+
+/* The OpenGL ES version `core`'s GPU drawing needs: 3 from its gles line,
+ * else 2 */
+int  cfg_core_gles(const systems_cfg *c, const char *core);
+/* Whether ZyperOS builds `core` for `arch` ("aarch64", "armhf"): true with
+ * no arch line, and for a NULL arch (a desktop's, whose cores are its own) */
+bool cfg_core_built(const systems_cfg *c, const char *core, const char *arch);
+/* The architecture this launcher is built for, as arch lines name it:
+ * "aarch64" or "armhf", NULL elsewhere (a desktop) */
+const char *cfg_build_arch(void);
 
 
 bool cfg_load_systems(const char *path, systems_cfg *out);

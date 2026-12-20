@@ -133,6 +133,7 @@ void plat_profile_ids(char *out, size_t n)
 bool plat_has_bluetooth(void)        { return active->bluetooth; }
 bool plat_gpu_shaders(void)          { return active->gpu_shaders; }
 bool plat_gpu_frames(void)           { return active->gpu_frames; }
+int  plat_gpu_gles(void)             { return !active->gpu_frames ? 0 : active->gpu_frames_gles2 ? 2 : 3; }
 bool plat_speaker_mono(void)         { return active->speaker_mono; }
 int plat_boost_vol_cells(void)       { return active->boost_vol_cells; }
 bool plat_has_fn_switch(void)        { return active->fn_switch; }

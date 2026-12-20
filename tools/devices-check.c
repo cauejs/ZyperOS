@@ -510,9 +510,10 @@ static void ga36(void)
 	   !p->chords.lr2_taps && p->chords.home_chord && !p->chords.battery_chord &&
 	   p->chords.stick_dpad,
 	   "ga36: brightness on FN+VOL, FN on press, Home, no taps or battery lights, the left stick as the d-pad");
-	ck(!p->model && !p->model_borrowed && !p->bluetooth && !p->gpu_shaders && !p->gpu_frames &&
+	ck(!p->model && !p->model_borrowed && !p->bluetooth && !p->gpu_shaders && p->gpu_frames &&
+	   p->gpu_frames_gles2 &&
 	   p->speaker_mono && !p->rumble && !p->player2 && !p->usb_shared_port && p->wifi == DEV_WIFI_NONE,
-	   "ga36: no drawing yet, no Bluetooth, no GPU paths on Lima's ES 2.0, one speaker, no motor, "
+	   "ga36: no drawing yet, no Bluetooth, no GPU shaders, GPU frames on Lima's ES 2.0 alone, one speaker, no motor, "
 	   "no Player 2, a port of its own and no Wi-Fi");
 	ck(!p->fn_switch && !p->screen_colors && p->batt_empty_mv == 0 && p->card_slots == 1,
 	   "ga36: no mute switch, no Screen Colors (no gamma table in sun4i-drm), no empty voltage "
@@ -1337,13 +1338,13 @@ static void builds(void)
 			bool carried = false;
 			int j;
 
-			/* An image whose payload carries no core for the systems that
-			 * need GPU frames (no_gpu_frames, mk/payload.sh) runs no
-			 * handheld that gives them */
-			if (b && b->no_gpu_frames) {
-				snprintf(what, sizeof what, "%s: its image carries no core for GPU frames, and it gives none "
-				         "(gpu_frames)", d->id);
-				ck(!d->gpu_frames, what);
+			/* An image whose payload carries no core that draws on
+			 * OpenGL ES 3 (gles2_only, mk/payload.sh) runs no handheld
+			 * whose GPU frames are ES 3 */
+			if (b && b->gles2_only) {
+				snprintf(what, sizeof what, "%s: its image carries no OpenGL ES 3 core, and its GPU frames "
+				         "are ES 2.0 alone (gpu_frames_gles2)", d->id);
+				ck(!d->gpu_frames || d->gpu_frames_gles2, what);
 			}
 			if (b && b->id && strcmp(b->id, d->id)) {
 				char at[40];

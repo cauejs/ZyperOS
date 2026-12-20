@@ -62,13 +62,13 @@ typedef struct {
 	 * runs the R36S Plus. NULL for 1024x768, the Brick's.
 	 * tools/shaderdemo-check.py holds it to the profiles */
 	const char *shaderdemo;
-	/* No handheld this image carries gives a core GPU frames (the
-	 * profiles' gpu_frames all false: the GA36-MB's Lima has OpenGL ES 2.0
-	 * alone). The systems config/systems.cfg's needs lines give
-	 * "gpu-frames" leave its home (src/shelfbuild.c), so its payload
-	 * carries no core for them alone (mk/payload.sh).
-	 * tools/devices-check.c holds it to the profiles */
-	bool no_gpu_frames;
+	/* Every handheld this image carries gives a core GPU frames on OpenGL
+	 * ES 2.0 alone (the profiles' gpu_frames_gles2: the GA36-MB's Lima). A
+	 * core config/systems.cfg's gles lines say draws on ES 3 has no shelf
+	 * there (src/shelfbuild.c), so its payload carries none
+	 * (mk/payload.sh, ZYDEV_GLES = 2). tools/devices-check.c holds it to
+	 * the profiles */
+	bool gles2_only;
 } dev_build;
 
 /* Each image's, device_build_<id> in src/device/<id>_build.c, for every
