@@ -1997,44 +1997,6 @@ static bool xs_open(app *a, int way)
 
 /* The server's slice of a frame, whichever screen is up: bounded, like
  * everything in a frame (httpd.h). */
-/* The cable's network as the kernel counts it, for the log: usb0's packets
- * and errors each way, and the USB controller's interrupts. Written when
- * the link moves a step and when the screen goes dark or lights, so a link
- * that is whole on this side yet stops answering the computer (the
- * GA36-MB's, 2026-12-19: DHCP done, then nothing either way) shows which
- * side stopped: frames still coming in with none going out, or none in. */
-static void xs_link_counts(const char *when)
-{
-	static const char *const names[] = {
-		"rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped",
-	};
-	char line[256] = "", path[96], v[32];
-	size_t n = 0, i;
-	FILE *f;
-
-	for (i = 0; i < sizeof names / sizeof names[0]; i++) {
-		snprintf(path, sizeof path, "/sys/class/net/usb0/statistics/%s", names[i]);
-		f = fopen(path, "r");
-		if (!f) {
-			fprintf(stderr, "xfer: usb0 counts (%s): no usb0\n", when);
-			return;
-		}
-		if (!fgets(v, sizeof v, f)) v[0] = '\0';
-		fclose(f);
-		v[strcspn(v, "\n")] = '\0';
-		n += (size_t)snprintf(line + n, n < sizeof line ? sizeof line - n : 0, " %s %s", names[i], v);
-	}
-	fprintf(stderr, "xfer: usb0 counts (%s):%s\n", when, line);
-	f = fopen("/proc/interrupts", "r");
-	if (!f) return;
-	while (fgets(line, sizeof line, f))
-		if (strstr(line, "musb") || strstr(line, "dwc") || strstr(line, "usb_otg")) {
-			line[strcspn(line, "\n")] = '\0';
-			fprintf(stderr, "xfer: usb irq (%s):%s\n", when, line);
-		}
-	fclose(f);
-}
-
 void xs_tick(app *a)
 {
 	unsigned now = plat_now_ms();
@@ -2079,7 +2041,6 @@ void xs_tick(app *a)
 					fprintf(stderr, "xfer: link step %d.%d (computer %d configured %d carrier %d address %d)\n",
 					        g_xs.steps.step, g_xs.steps.sub, g_xs.sense.computer,
 					        g_xs.sense.configured, g_xs.sense.carrier, g_xs.sense.address);
-				if (g_xs.steps.step != was || g_xs.steps.sub != sub) xs_link_counts("link step");
 			}
 		}
 	} else if (!g_xs.hot && g_xs.addr[0]) {
@@ -2733,7 +2694,6 @@ void xfer_screen_way(app *a, int way)
 				if (light == PACE_DIM) plat_backlight_dim(true);
 				fprintf(stderr, "xfer: screen %s\n", light == PACE_OFF ? "off, nothing moving"
 				        : light == PACE_DIM ? "dimmed, files moving" : "lit");
-				if (g_xs.cable) xs_link_counts(light == PACE_OFF ? "screen off" : "screen on");
 				pc.drawn = false;           /* a whole frame when it lights */
 			}
 			if (spent) {
