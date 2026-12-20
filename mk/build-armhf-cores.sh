@@ -56,8 +56,8 @@ genesis_plus_gx|libretro/Genesis-Plus-GX|b9c2316441978d4015ba30e9a95d9b0e6f8ee98
 stella2014|libretro/stella2014-libretro|7d1361e407e63f29e52892655069e5fb4096e691|.|classic_armv7_a7|b6be06cc5c790b4329eba0ce5d3241a8cdca2459ad6c6da891adc82ec9f09c39|
 prosystem|libretro/prosystem-libretro|8a88014287c7a01cd568067e5a557d0a2b2a051f|.|classic_armv7_a7|63e6c2a25ee846fc02ad38003e4ed8a318bbcbfb494aaa4745dce57222c71f1b|
 gw|libretro/gw-libretro|dddc9d553f7503f17c3dfd1906bc94c07eff8515|.|classic_armv7_a7|828935465f06278ef18fa9fbd2ae8b6b6aaff366a5f42bd22f3b9f29fede9542|-f Makefile.libretro
-fbneo|libretro/FBNeo|da14132bab6683980b1ad7e4d0d6fd47bf06dce7|src/burner/libretro|classic_armv7_a7|948b8d248b2ea3aaf44ff41674fab6a63c2ff9b588893c2bbed9aa0515da72f5|
-picodrive|libretro/picodrive|1890c2932234c9d30f4cd3851d02228baae8f09e|.|classic_armv7_a7|db81ce430cc2f7dc5bd27adcb69327d19646dac92d071415e4fc2bdc9f32e9e3|-f Makefile.libretro GIT_REVISION=-1890c29
+fbneo|libretro/FBNeo|da14132bab6683980b1ad7e4d0d6fd47bf06dce7|src/burner/libretro|classic_armv7_a7|024bb020f27364b5ade7bc1bb6f4d5035dc925044808123bccd3d308c4d56c5e|
+picodrive|libretro/picodrive|1890c2932234c9d30f4cd3851d02228baae8f09e|.|classic_armv7_a7|37b458bdbe427cf0f0b0b7df7209dae88f003541198b32177ad16cf232516ea1|-f Makefile.libretro GIT_REVISION=-1890c29
 neocd|libretro/neocd_libretro|b1e04c738cb48a1dae0574b8877f6a116d270ca1|.|unix|45a0d708693df2864099b84b776512f643749d2c7a862f4c66755633b186e191|
 a5200|libretro/a5200|40c6f2f1ad4a3145b328d5baaf010fae6c7e752b|.|classic_armv7_a7|49616ffd2f29f12a77d50b940018df5ff0ee6494336054ee8a9df5fdab7f21f2|
 handy|libretro/libretro-handy|bc55d462f0b2d6b073ea93dc552ebd73cec60fd1|.|classic_armv7_a7|6c74874973e134796497147763b122e5ee864d43b7fc75ff9d6327f48512f037|
@@ -118,7 +118,12 @@ finish() {
 
 # The checks every core here passes, in the image, on the stripped file
 # FILE under /src: a 32-bit ARM library, no unversioned undefined symbol
-# (one that cannot resolve at dlopen), no desktop OpenGL
+# (one that cannot resolve at dlopen), no desktop OpenGL, and no executable
+# stack. The card's glibc (2.42, plastron's) refuses at dlopen a library
+# whose GNU_STACK is RWE ("cannot enable executable stack as shared object
+# requires", glibc 2.41's change), while the load check's Ubuntu 24.04
+# (glibc 2.39) still loads it: FBNeo and PicoDrive passed that check and
+# then would not load on the GA36-MB (a Neo Geo game, 2026-12-20).
 CHECK='X=arm-linux-gnueabihf-
 [ "$(${X}readelf -h "$1" | sed -n "s/ *Machine: *//p")" = ARM ] \
   || { echo "!! $1 is not a 32-bit ARM library" >&2; exit 1; }
@@ -126,7 +131,9 @@ CHECK='X=arm-linux-gnueabihf-
   || { ${X}nm -D -u "$1" | grep -v " w " | grep -v "@" >&2;
        echo "!! undefined symbols in $1 - it will not dlopen" >&2; exit 1; }
 ! ${X}readelf -d "$1" | grep -q "libGL\." \
-  || { echo "!! $1 links libGL" >&2; exit 1; }'
+  || { echo "!! $1 links libGL" >&2; exit 1; }
+! ${X}readelf -lW "$1" | grep "GNU_STACK" | grep -q "RWE" \
+  || { echo "!! $1 asks for an executable stack - glibc 2.41 and later will not dlopen it" >&2; exit 1; }'
 
 # The load check, built once, run in the Ubuntu both images start from, as a
 # linux/arm/v7 container
@@ -173,10 +180,17 @@ A7="-marm -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard"
 if [ "$NAME" = picodrive ]; then
 	make -C /src/cpu/cyclone CONFIG_FILE=../cyclone_config.h CC=gcc CXX=g++ >/dev/null
 fi
+# Their hand-written ARM assembly (Cyclone and DrZ80, the 68000 and Z80
+# cores; PicoDrive'"'"'s drawing and memory code) has no .note.GNU-stack, so
+# the linker marks the whole library as needing an executable stack, which
+# it never uses. The assembler says what the note would: no executable
+# stack (both build their .s and .S files with $(CC))
+AS_STACK=
+case $NAME in fbneo|picodrive) AS_STACK=-Wa,--noexecstack ;; esac
 if [ "$P" = unix ]; then
 	make -j"$(nproc)" platform=unix CC="${X}gcc $A7" CXX="${X}g++ $A7" AR=${X}ar $ARGS >/dev/null
 else
-	make -j"$(nproc)" platform=$P CC=${X}gcc CXX=${X}g++ AR=${X}ar $ARGS >/dev/null
+	make -j"$(nproc)" platform=$P CC="${X}gcc${AS_STACK:+ $AS_STACK}" CXX=${X}g++ AR=${X}ar $ARGS >/dev/null
 fi
 SO=$(find . -maxdepth 2 -name "${NAME}_libretro.so" | head -1)
 ${X}strip --strip-unneeded "$SO"
