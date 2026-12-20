@@ -23,10 +23,12 @@
 # scripts of their own (mGBA, PICO-8, TIC-80, the DS, ScummVM, J2ME) come
 # after the table, each as its aarch64 script builds it.
 #
-# The systems that need GPU frames (config/systems.cfg's needs lines: the
-# Dreamcast, NAOMI, Atomiswave, N64, PSP and Saturn) have no core here: the
-# GA36-MB's Lima has OpenGL ES 2.0 alone, its build says no GPU frames
-# (src/device/ga36_build.c), and mk/payload.sh asks a card like it for none.
+# Of the systems that need GPU frames (config/systems.cfg's needs lines),
+# the GA36-MB's Lima gives them on OpenGL ES 2.0 alone: the N64's
+# ParallelN64, whose Glide64 is ES 2, is built here. The cores that draw on
+# ES 3 (Mupen64Plus-Next, YabaSanshiro) are not, and Flycast 2021 and
+# PPSSPP not yet: systems.cfg's gles and arch lines say so, and
+# mk/payload.sh leaves them off a card like it.
 #
 # Usage: mk/build-armhf-cores.sh [work dir] [core...]   (all, when none named)
 # Needs docker that runs linux/arm/v7 containers (binfmt/QEMU on another
@@ -108,7 +110,7 @@ finish() {
 	fi
 	# Loaded as Diatom loads it, on armhf (tools/core-load-check.c)
 	cp "$2" "$WORK/load/core.so"
-	docker run --rm --platform linux/arm/v7 -v "$WORK/load:/w:ro" "$BASE" /w/core-load-check /w/core.so ||
+	docker run --rm --platform linux/arm/v7 -v "$WORK/load:/w:ro" "${LOAD_IMAGE:-$BASE}" /w/core-load-check /w/core.so ||
 		{ echo "!! $1 does not load on armhf" >&2; exit 1; }
 	cp "$2" "$VENDOR/cores/$1_libretro.so.part"
 	mv "$VENDOR/cores/$1_libretro.so.part" "$VENDOR/cores/$1_libretro.so"
@@ -118,7 +120,8 @@ finish() {
 
 # The checks every core here passes, in the image, on the stripped file
 # FILE under /src: a 32-bit ARM library, no unversioned undefined symbol
-# (one that cannot resolve at dlopen), no desktop OpenGL, and no executable
+# (one that cannot resolve at dlopen: with GLES=1, OpenGL ES's gl functions
+# from the libGLESv2 the core names aside), no desktop OpenGL, and no executable
 # stack. The card's glibc (2.42, plastron's) refuses at dlopen a library
 # whose GNU_STACK is RWE ("cannot enable executable stack as shared object
 # requires", glibc 2.41's change), while the load check's Ubuntu 24.04
@@ -127,8 +130,9 @@ finish() {
 CHECK='X=arm-linux-gnueabihf-
 [ "$(${X}readelf -h "$1" | sed -n "s/ *Machine: *//p")" = ARM ] \
   || { echo "!! $1 is not a 32-bit ARM library" >&2; exit 1; }
-[ "$(${X}nm -D -u "$1" | grep -v " w " | grep -vc "@")" = 0 ] \
-  || { ${X}nm -D -u "$1" | grep -v " w " | grep -v "@" >&2;
+GL=" gl[A-Z]"; [ "${GLES:-}" = 1 ] || GL="^$"
+[ "$(${X}nm -D -u "$1" | grep -v " w " | grep -v "@" | grep -vc "$GL")" = 0 ] \
+  || { ${X}nm -D -u "$1" | grep -v " w " | grep -v "@" | grep -v "$GL" >&2;
        echo "!! undefined symbols in $1 - it will not dlopen" >&2; exit 1; }
 ! ${X}readelf -d "$1" | grep -q "libGL\." \
   || { echo "!! $1 links libGL" >&2; exit 1; }
@@ -406,6 +410,62 @@ cp $so scummvm.zip /out/
 	rm -rf "$VENDOR/scummvm"
 	mv "$WORK/scummvm-data/scummvm" "$VENDOR/scummvm"
 	echo 7d2709da5136866589f7602f5f5a7b17de03420e > "$VENDOR/scummvm/.pin"
+fi
+
+# The Nintendo 64's default core, ParallelN64 with Glide64 on OpenGL ES 2:
+# mk/build-parallel-n64.sh's source (its PIN and TAR_SHA, read from it) and
+# its frozen __DATE__, as that script builds it: platform=unix-gles (GLES
+# 2, libGLESv2) with the CPUFLAGS of the core's own Cortex-A7 target (its
+# rpi2's: NEON, hard float, the 32-bit ARM dynarec, ARM_FIX), and
+# -DCLASSIC's 320x240 first, as the aarch64 build has it. Not its
+# classic_armv7_a7: that compiles with -flto=4 -fwhole-program and links
+# without -flto, and the library came out with nothing in it but a stub
+# (no retro_api_version, 2026-12-20). That script's one
+# patch is the aarch64 dynarec's and has no part here: the ARM dynarec's
+# asserts call nothing that does work. Over its libretro-common's
+# libco/armeabi.c, the file mk/patches/armhf/libco-armeabi-vfp.patch makes
+# of libretro-common 879c8d5's (the co_switch that keeps d8-d15 and FPSCR):
+# the emulation, the HLE RSP and Glide64 run on a libco cothread, as on
+# aarch64. Its own file is 879c8d5's co_switch, older lines; a pin with
+# another stops here. Its dynarec's linkage_arm.S has no .note.GNU-stack:
+# --noexecstack, as FBNeo and PicoDrive above. Linked and loaded with
+# Ubuntu's armhf libGLESv2 (mk/armhf-gles.Dockerfile).
+if want parallel_n64; then
+	val_n64() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$ROOT/mk/build-parallel-n64.sh"; }
+	pin=$(val_n64 PIN); tar_sha=$(val_n64 TAR_SHA); epoch=$(val_n64 SOURCE_DATE_EPOCH)
+	src="$WORK/parallel_n64"
+	mkdir -p "$src"
+	tar="$src/parallel-n64-$pin.tar.gz"
+	[ -f "$tar" ] || curl -sSfL -o "$tar" "https://github.com/libretro/parallel-n64/archive/$pin.tar.gz"
+	[ "$(sha256 "$tar")" = "$tar_sha" ] || { echo "!! parallel_n64 source sha256 $(sha256 "$tar"), expected $tar_sha" >&2; exit 1; }
+	rm -rf "$src/parallel-n64-$pin"
+	tar -xzf "$tar" -C "$src"
+	tree="$src/parallel-n64-$pin"
+	lc="$WORK/libretro-common-879c8d5"
+	clone "$lc" libretro/libretro-common 879c8d507b0b52e77e27d759239c2b5df1e26dfd
+	patch -s -p1 -d "$lc" < "$ROOT/mk/patches/armhf/libco-armeabi-vfp.patch"
+	own=$(sha256 "$tree/libretro-common/libco/armeabi.c")
+	[ "$own" = 2cd146a35364d246e64c6e25868358b9756c5df42097f6dc8254a4fd933eee04 ] ||
+		{ echo "!! parallel_n64's libco/armeabi.c is not the one read here ($own)" >&2; exit 1; }
+	cp "$lc/libco/armeabi.c" "$tree/libretro-common/libco/armeabi.c"
+	docker build --platform $XPLAT -q --target build -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles "$ROOT/mk" >/dev/null
+	docker build --platform linux/arm/v7 -q --target load -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles-load "$ROOT/mk" >/dev/null
+	docker run --rm --platform $XPLAT -v "$tree:/src" -w /src -e SOURCE_DATE_EPOCH="$epoch" \
+		-e CHECK="$CHECK" -e GIT_VER=" $(echo "$pin" | cut -c1-7)" zyperos-armhf-gles bash -c '
+set -e
+X=arm-linux-gnueabihf-
+make -j"$(nproc)" platform=unix-gles ARCH=arm WITH_DYNAREC=arm HAVE_NEON=1 \
+	CPUFLAGS="-DNO_ASM -DARM -D__arm__ -DARM_ASM -D__NEON_OPT -DNOSSE -DARM_FIX -DCLASSIC -marm -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard" \
+	CC="${X}gcc -Wa,--noexecstack" CXX="${X}g++" CC_AS="${X}gcc -Wa,--noexecstack" AR=${X}ar \
+	GIT_VERSION="$GIT_VER" > build.log 2>&1 || { tail -40 build.log >&2; exit 1; }
+so=parallel_n64_libretro.so
+${X}strip --strip-unneeded $so
+# OpenGL ES functions are unversioned and come from libGLESv2, which the
+# core names (NEEDED)
+${X}readelf -d $so | grep -q "NEEDED.*libGLESv2" || { echo "!! $so does not name libGLESv2" >&2; exit 1; }
+GLES=1 sh -ec "$CHECK" check $so
+'
+	LOAD_IMAGE=zyperos-armhf-gles-load finish parallel_n64 "$tree/parallel_n64_libretro.so" babcf9ccf49e36bea10f73dfea19d4e7277fc539aefa881439932e6cc6d4a2ba "$(echo "$pin" | cut -c1-7)" 1
 fi
 
 # J2ME (FreeJ2ME-Plus): mk/build-freej2me.sh's commit and its four patches,
