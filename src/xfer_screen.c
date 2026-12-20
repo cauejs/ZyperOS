@@ -1997,53 +1997,18 @@ static bool xs_open(app *a, int way)
 
 /* The server's slice of a frame, whichever screen is up: bounded, like
  * everything in a frame (httpd.h). */
-/* One protocol's fields from /proc/net/snmp (a line of names, then one of
- * numbers), those named in want, appended to out as " name value" */
-static size_t xs_snmp(const char *proto, const char *const *want, char *out, size_t cap, size_t n)
-{
-	char names[1024], vals[1024], *ns, *vs, *np, *vp;
-	size_t plen = strlen(proto), i;
-	FILE *f = fopen("/proc/net/snmp", "r");
-
-	if (!f) return n;
-	while (fgets(names, sizeof names, f)) {
-		if (strncmp(names, proto, plen) || names[plen] != ':') continue;
-		if (!fgets(vals, sizeof vals, f)) break;
-		np = strtok_r(names + plen + 1, " \n", &ns);
-		vp = strtok_r(vals + plen + 1, " \n", &vs);
-		while (np && vp) {
-			for (i = 0; want[i]; i++)
-				if (!strcmp(np, want[i]))
-					n += (size_t)snprintf(out + n, n < cap ? cap - n : 0, " %s %s", np, vp);
-			np = strtok_r(NULL, " \n", &ns);
-			vp = strtok_r(NULL, " \n", &vs);
-		}
-		break;
-	}
-	fclose(f);
-	return n;
-}
-
 /* The cable's network as the kernel counts it, for the log: usb0's packets
- * and errors each way, what the IP stack took in and sent (so a reply the
- * stack made and the cable never carried shows apart from one never made),
- * the gadget controller's state, the computer's ARP entry, and the USB
- * controller's interrupts. Written when the link moves a step, when the
- * screen goes dark or lights, and every 5 s while any of it moves, so a
- * link that is whole on this side yet stops answering the computer (the
- * GA36-MB's, 2026-12-19: DHCP done, then usb0 took in 124 frames and sent
- * 19) shows where the replies stop. Returns the usb0 rx+tx sum, to tell
- * the 5 s log whether anything moved. */
-static unsigned long xs_link_counts(const char *when)
+ * and errors each way, and the USB controller's interrupts. Written when
+ * the link moves a step and when the screen goes dark or lights, so a link
+ * that is whole on this side yet stops answering the computer (the
+ * GA36-MB's, 2026-12-19: DHCP done, then nothing either way) shows which
+ * side stopped: frames still coming in with none going out, or none in. */
+static void xs_link_counts(const char *when)
 {
 	static const char *const names[] = {
 		"rx_packets", "tx_packets", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped",
 	};
-	static const char *const ip[] = { "InReceives", "InDelivers", "OutRequests", "OutNoRoutes", NULL };
-	static const char *const icmp[] = { "InEchos", "OutEchoReps", NULL };
-	static const char *const tcp[] = { "PassiveOpens", "InSegs", "OutSegs", "RetransSegs", "OutRsts", NULL };
-	char line[512] = "", path[96], v[32], udc[32] = "?";
-	unsigned long sum = 0;
+	char line[256] = "", path[96], v[32];
 	size_t n = 0, i;
 	FILE *f;
 
@@ -2052,57 +2017,22 @@ static unsigned long xs_link_counts(const char *when)
 		f = fopen(path, "r");
 		if (!f) {
 			fprintf(stderr, "xfer: usb0 counts (%s): no usb0\n", when);
-			return 0;
+			return;
 		}
 		if (!fgets(v, sizeof v, f)) v[0] = '\0';
 		fclose(f);
 		v[strcspn(v, "\n")] = '\0';
-		if (i < 2) sum += strtoul(v, NULL, 10);
 		n += (size_t)snprintf(line + n, n < sizeof line ? sizeof line - n : 0, " %s %s", names[i], v);
 	}
 	fprintf(stderr, "xfer: usb0 counts (%s):%s\n", when, line);
-	n = 0;
-	line[0] = '\0';
-	n = xs_snmp("Ip", ip, line, sizeof line, n);
-	n = xs_snmp("Icmp", icmp, line, sizeof line, n);
-	n = xs_snmp("Tcp", tcp, line, sizeof line, n);
-	(void)n;
-	{
-		DIR *d = opendir("/sys/class/udc");
-		struct dirent *e;
-
-		while (d && (e = readdir(d)))
-			if (e->d_name[0] != '.') {
-				snprintf(path, sizeof path, "/sys/class/udc/%.40s/state", e->d_name);
-				f = fopen(path, "r");
-				if (f) {
-					if (!fgets(udc, sizeof udc, f)) udc[0] = '\0';
-					fclose(f);
-					udc[strcspn(udc, "\n")] = '\0';
-				}
-				break;
-			}
-		if (d) closedir(d);
-	}
-	fprintf(stderr, "xfer: ip (%s):%s, udc %s\n", when, line, udc);
-	f = fopen("/proc/net/arp", "r");
-	if (f) {
-		while (fgets(line, sizeof line, f))
-			if (strstr(line, "usb0")) {
-				line[strcspn(line, "\n")] = '\0';
-				fprintf(stderr, "xfer: arp (%s): %s\n", when, line);
-			}
-		fclose(f);
-	}
 	f = fopen("/proc/interrupts", "r");
-	if (!f) return sum;
+	if (!f) return;
 	while (fgets(line, sizeof line, f))
 		if (strstr(line, "musb") || strstr(line, "dwc") || strstr(line, "usb_otg")) {
 			line[strcspn(line, "\n")] = '\0';
 			fprintf(stderr, "xfer: usb irq (%s):%s\n", when, line);
 		}
 	fclose(f);
-	return sum;
 }
 
 void xs_tick(app *a)
@@ -2137,25 +2067,7 @@ void xs_tick(app *a)
 	 * open has its link looked at, and made fresh once if it did not take
 	 * it, by the watch (usblink_transfer_watch) */
 	if (g_xs.cable) {
-		static unsigned counts_at;
-		static unsigned long counts_sum;
-
 		usblink_transfer_watch(now);
-		if (!counts_at || now - counts_at >= 5000u) {
-			unsigned long sum;
-			char path[64];
-			FILE *f;
-
-			/* Only when usb0's frames moved since the last look: read
-			 * the two counters first, quietly */
-			counts_at = now ? now : 1;
-			sum = 0;
-			snprintf(path, sizeof path, "/sys/class/net/usb0/statistics/rx_packets");
-			if ((f = fopen(path, "r"))) { unsigned long v = 0; if (fscanf(f, "%lu", &v) == 1) sum += v; fclose(f); }
-			snprintf(path, sizeof path, "/sys/class/net/usb0/statistics/tx_packets");
-			if ((f = fopen(path, "r"))) { unsigned long v = 0; if (fscanf(f, "%lu", &v) == 1) sum += v; fclose(f); }
-			if (sum != counts_sum) counts_sum = xs_link_counts("5 s");
-		}
 		if (!g_xs.sense_at || now - g_xs.sense_at >= 200u) {
 			int was = g_xs.steps.step, sub = g_xs.steps.sub;
 
