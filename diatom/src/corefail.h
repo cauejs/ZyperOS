@@ -10,8 +10,9 @@
  *   and ends "<path>: cannot open shared object file: No such file or
  *   directory", the file's own name and ENOENT, for a file that is there.
  *   So the file's ELF header says which: its class, its byte order and its
- *   machine (e_machine). A core that is not a 64-bit little-endian ELF of this
- *   build's machine is "not a build for this system", whatever dlerror said.
+ *   machine (e_machine). A core that is not a little-endian ELF of this
+ *   build's machine and class (64-bit; 32-bit on a 32-bit ARM build) is
+ *   "not a build for this system", whatever dlerror said.
  *
  *   A library it needs that the system lacks (an Arch Linux ARM build asking
  *   for libfoo.so.2): glibc "libfoo.so.2: cannot open shared object file: No
@@ -57,8 +58,11 @@ typedef struct {
 } corefail;
 
 /* The ELF machine of the cores this build loads (e_machine): 183 on a 64-bit
- * ARM Linux, 62 on an x86-64 one, 0 where cores are not ELF files (a Mac's
- * desktop build). */
+ * ARM Linux, 62 on an x86-64 one, 40 on a 32-bit ARM one (the GA36-MB's
+ * armhf, whose cores are ELFCLASS32), 0 where cores are not ELF files (a
+ * Mac's desktop build). Before 40, a 32-bit ARM build had 0, and every core
+ * it could not load was "another machine", the real cause hidden
+ * (2026-12-20, a Neo Geo game on the GA36-MB). */
 unsigned corefail_machine(void);
 
 /* Say why `core` (the file's path) failed, given dlerror's text (NULL or ""

@@ -31,8 +31,14 @@ bool startfail_message(const plat_start_error *e, char *out, size_t n)
 
 	/* A why without the name it names (an older or a newer Diatom's) is the
 	 * plain message, never one with a hole in it */
+	/* "Another machine" names the build's own: a 32-bit ARM system's
+	 * cores are 32-bit ARM builds (Diatom's corefail_machine) */
 	if (!strcmp(e->why, "machine"))
+#if defined(__arm__)
+		snprintf(out, n, T(S_LAUNCH_CORE_MACHINE_32), core);
+#else
 		snprintf(out, n, T(S_LAUNCH_CORE_MACHINE), core);
+#endif
 	else if (!strcmp(e->why, "library") && e->name[0])
 		snprintf(out, n, T(S_LAUNCH_CORE_LIBRARY), core, name);
 	else if (!strcmp(e->why, "version") && e->name[0] && e->version[0])

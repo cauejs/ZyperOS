@@ -103,6 +103,19 @@ int main(void)
 	                  "dlopen(x, 0x0002): tried: 'x' (not a mach-o file)", 0);
 	ck(f.why == COREFAIL_OTHER, "no machine known, not an ELF: dlerror's text decides");
 
+	/* A 32-bit ARM build (the GA36-MB's armhf): its own cores are ELFCLASS32
+	 * EM_ARM, and a core of its kind that fails is not another machine */
+	corefail_classify(&f, arm32, "libfoo.so.2: cannot open shared object file: No such file or directory", EM_ARM);
+	ck(f.why == COREFAIL_LIBRARY && !strcmp(f.name, "libfoo.so.2"),
+	   "a 32-bit ARM core on a 32-bit ARM build, a library missing: the library, not another machine");
+	corefail_classify(&f, arm32, "", EM_ARM);
+	ck(f.why == COREFAIL_OTHER, "a 32-bit ARM core on a 32-bit ARM build, nothing said: not another machine");
+	corefail_classify(&f, good, "wrong ELF class: ELFCLASS64", EM_ARM);
+	ck(f.why == COREFAIL_MACHINE, "a 64-bit ARM core on a 32-bit ARM build: another machine");
+	corefail_classify(&f, elf(1, 2, 1, EM_ARM), "", EM_ARM);
+	ck(f.why == COREFAIL_MACHINE, "an EM_ARM file of the 64-bit class on a 32-bit ARM build: another machine");
+	x86 = elf(1, 2, 1, EM_X86_64);
+
 	/* ---- a library it needs ----------------------------------------------- */
 	corefail_classify(&f, good, "libfoo.so.2: cannot open shared object file: No such file or directory",
 	                  EM_AARCH64);
