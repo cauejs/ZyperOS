@@ -10,6 +10,12 @@ static EGLDisplay g_egl_display = EGL_NO_DISPLAY;
 static EGLContext g_egl_context = EGL_NO_CONTEXT;
 static EGLSurface g_egl_surface = EGL_NO_SURFACE;
 static EGLConfig  g_egl_config;
+/* The presenting context is OpenGL ES 2.0, the GPU having nothing newer:
+ * set by a port's gl_start only when EGL offers no 3.0 (port/gles_compat.h
+ * says what changes then). With it, whether the driver has
+ * EXT_unpack_subimage (a frame's rows read at its own pitch) and
+ * OES_rgb8_rgba8 (a capture's RGBA8 renderbuffer); OpenGL ES 3.0 has both. */
+static bool g_gles2, g_gles2_row_length, g_gles2_rgba8;
 
 /* The panel in its own terms, and the surface as the host sees it. On this
  * device the panel is 480x640 and the surface 640x480; g_turned says the two

@@ -197,6 +197,22 @@ sh "$ROOT/mk/core-stamp.sh" check "$VENDOR_DIR" ||
 # at every switch (mk/libco-aarch64.sh)
 sh "$ROOT/mk/libco-aarch64.sh" scan "$VENDOR_DIR/cores/"*.so ||
 	{ echo "payload: a core in $VENDOR_DIR has libco's old co_switch" >&2; exit 1; }
+# ...and every core built for the device's architecture (its build's
+# ZYDEV_ARCH: aarch64, or armhf on the GA36-MB's 32-bit A33). The prebuilt
+# cores are aarch64; one on a 32-bit system fails to dlopen when its game
+# starts, so the card is refused here instead. ELF's e_machine, bytes 18
+# and 19: 183 is AArch64, 40 is ARM.
+ARCH=$(sed -n 's/^ZYDEV_ARCH = *//p' "$DEVFILE")
+case $ARCH in
+aarch64) want_machine=183 jre=linux-arm64 ;;
+armhf) want_machine=40 jre=linux-arm ;;
+*) echo "payload: $DEVICE's build names no architecture payload.sh knows ($ARCH)" >&2; exit 1 ;;
+esac
+for so in "$VENDOR_DIR/cores/"*.so; do
+	m=$(od -An -tu2 -j18 -N2 "$so" | tr -d ' ')
+	[ "$m" = "$want_machine" ] ||
+		{ echo "payload: $so is not built for $ARCH ($DEVICE's architecture): set VENDOR_DIR to its cores" >&2; exit 1; }
+done
 cp "$VENDOR_DIR/cores/"*.so "$P/cores/"
 # ScummVM's engine data and GUI theme, from mk/build-scummvm.sh with its core.
 # The core reads them from Bios/scummvm, which launch.sh fills from here: a
@@ -228,12 +244,15 @@ fi
 # from mk/build-freej2me.sh with its core. The core reads them from Bios/,
 # which launch.sh fills from here: a payload cannot write Bios/ over a
 # player's card, and a ZyperOS update brings them along with their core.
+# The runtime is the architecture's, by the name the core asks for
+# (RUNTIME_PLATFORM in upstream's src/libretro/bundled_jre.c): linux-arm64,
+# or linux-arm for a 32-bit core.
 if [ -f "$P/cores/freej2me_plus_libretro.so" ]; then
-	[ -f "$VENDOR_DIR/freej2me/.pin" ] ||
-		{ echo "payload: FreeJ2ME-Plus's app and runtime are missing; run mk/build-freej2me.sh" >&2; exit 1; }
+	[ -f "$VENDOR_DIR/freej2me/.pin" ] && [ -f "$VENDOR_DIR/freej2me/freej2me_plus_runtime_$jre.tar.gz" ] ||
+		{ echo "payload: FreeJ2ME-Plus's app and $jre runtime are missing; run mk/build-freej2me.sh (mk/build-armhf-cores.sh for armhf)" >&2; exit 1; }
 	mkdir -p "$P/freej2me"
 	cp "$VENDOR_DIR/freej2me/freej2me_plus-lr.jar" \
-	   "$VENDOR_DIR/freej2me/freej2me_plus_runtime_linux-arm64.tar.gz" \
+	   "$VENDOR_DIR/freej2me/freej2me_plus_runtime_$jre.tar.gz" \
 	   "$VENDOR_DIR/freej2me/.pin" "$P/freej2me/"
 fi
 
@@ -249,8 +268,23 @@ missing=
 # launch.sh, which runs a script instead of Diatom. A shelf can list several
 # cores, comma separated (the Dreamcast: flycast2021 and Flycast 2.7's
 # script), and each libretro one of them must be here.
-for core in $(awk -F'|' '$1=="sys"{n=split($4, c, ","); for (i = 1; i <= n; i++) {
-                  gsub(/^[ \t]+|[ \t]+$/,"",c[i]); if (c[i] != "port" && c[i] !~ /^run:/) print c[i] } }' \
+# A core systems.cfg says ZyperOS builds for other architectures alone (an
+# arch line), or that draws on OpenGL ES 3 (a gles line) where every
+# handheld the image carries gives GPU frames on ES 2.0 alone (its build's
+# ZYDEV_GLES = 2, src/device/build.h: the GA36-MB's Lima), is not on its
+# card: its system has no shelf there unless another of its cores draws
+# (src/shelfbuild.c).
+GLES2=$(sed -n 's/^ZYDEV_GLES = *2$/1/p' "$DEVFILE")
+for core in $(awk -F'|' -v gles2="$GLES2" -v arch="$ARCH" '
+              $1=="gles" && $3=="3" { es3[$2] = 1; next }
+              $1=="arch" { built[$2] = "," $3 ","; next }
+              $1=="sys" { sys[++ns] = $0 }
+              END { for (s = 1; s <= ns; s++) { split(sys[s], f, "|")
+                    n=split(f[4], c, ","); for (i = 1; i <= n; i++) {
+                  gsub(/^[ \t]+|[ \t]+$/,"",c[i]); if (c[i] == "port" || c[i] ~ /^run:/) continue
+                  if (gles2 && (c[i] in es3)) continue
+                  if ((c[i] in built) && index(built[c[i]], "," arch ",") == 0) continue
+                  print c[i] } } }' \
               "$ROOT/config/systems.cfg" | sort -u); do
 	[ -f "$P/cores/${core}_libretro.so" ] || missing="$missing $core"
 done

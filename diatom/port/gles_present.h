@@ -38,6 +38,12 @@ static bool capture_front(int front, const char *path)
 	int y;
 
 	if (front < 0) return false;
+	/* An RGBA8 renderbuffer is OpenGL ES 3.0's, and 2.0's only with
+	 * OES_rgb8_rgba8 (the same GL_RGBA8); 2.0 itself renders to 16 bits */
+	if (g_gles2 && !g_gles2_rgba8) {
+		diatom_port_log(DIATOM_LOG_ERROR, PORT_NAME ": no capture: OpenGL ES 2.0 without OES_rgb8_rgba8");
+		return false;
+	}
 	rgba = malloc(row * (size_t)g_surface_h);
 	flipped = malloc(row * (size_t)g_surface_h);
 	if (!rgba || !flipped) { free(rgba); free(flipped); return false; }
@@ -157,7 +163,7 @@ static void *present_thread(void *arg)
 		if (bd_live && g_bd_dirty) {
 			glBindTexture(GL_TEXTURE_2D, g_border_tex);
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, g_bd_w, g_bd_h, 0,
+			glTexImage2D(GL_TEXTURE_2D, 0, g_gles2 ? GL_RGBA : GL_RGBA8, g_bd_w, g_bd_h, 0,
 			             GL_RGBA, GL_UNSIGNED_BYTE, g_bd);
 			g_bd_tex_w = g_bd_w;
 			g_bd_tex_h = g_bd_h;
@@ -167,7 +173,7 @@ static void *present_thread(void *arg)
 		if (ov_live && g_ov_dirty) {
 			glBindTexture(GL_TEXTURE_2D, g_overlay_tex);
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, g_ov_w, g_ov_h, 0,
+			glTexImage2D(GL_TEXTURE_2D, 0, g_gles2 ? GL_RGBA : GL_RGBA8, g_ov_w, g_ov_h, 0,
 			             GL_RGBA, GL_UNSIGNED_BYTE, g_ov);
 			g_ov_dirty = false;
 		}

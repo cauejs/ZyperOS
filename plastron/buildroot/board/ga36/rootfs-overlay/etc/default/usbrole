@@ -1,0 +1,9 @@
+# The GA36-MB's USB port (package/usbrole), the RG35XX SP's way: the
+# A33's PHY (phy-sun4i-usb, the tree's usb0_id_det-gpios on PH8) follows
+# the ID pin itself and no driver registers a role switch, so usbrole is
+# the gadget's link's one owner, the port a device in its eyes. It follows
+# the AXP223's USB input and binds the gadget at each power-in
+# (board/rg35xxsp's etc/default/usbrole says it at length).
+ROLE=device
+SUPPLY=axp20x-usb
+LINK_GADGET=/sys/kernel/config/usb_gadget/px2

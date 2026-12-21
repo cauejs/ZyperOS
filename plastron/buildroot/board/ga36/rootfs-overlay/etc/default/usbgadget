@@ -1,0 +1,4 @@
+# The GA36-MB's USB gadget (board/px2's S40usbgadget): its name for the
+# computer and its folder on the card, .userdata/ga36.
+PRODUCT="GA36-MB"
+USERDATA=ga36

@@ -24,7 +24,6 @@ MESA3D_PX2_PROVIDES = libgbm $(if $(BR2_PACKAGE_LIBGLVND),,libegl libgles)
 MESA3D_PX2_DEPENDENCIES = \
 	host-bison \
 	host-flex \
-	host-mesa3d-px2 \
 	host-python-mako \
 	host-python-pyyaml \
 	expat \
@@ -47,7 +46,7 @@ MESA3D_PX2_DEPENDENCIES = \
 # it, and so does the Brick's PowerVR one (package/pvr-ge8300).
 MESA3D_PX2_CONF_OPTS = \
 	-Dplatforms= \
-	-Dgallium-drivers=panfrost$(if $(BR2_PACKAGE_MESA3D_PX2_LLVMPIPE),$(comma)llvmpipe) \
+	-Dgallium-drivers=$(MESA3D_PX2_GPU)$(if $(BR2_PACKAGE_MESA3D_PX2_LLVMPIPE),$(comma)llvmpipe) \
 	-Dvulkan-drivers= \
 	-Degl=enabled \
 	-Dgbm=enabled \
@@ -67,14 +66,27 @@ MESA3D_PX2_CONF_OPTS = \
 	-Dgallium-va=disabled \
 	-Dgallium-rusticl=false \
 	-Dmicrosoft-clc=disabled \
-	-Dmesa-clc=system \
-	-Dprecomp-compiler=system \
 	-Dspirv-tools=disabled \
 	-Dperfetto=false \
 	-Dteflon=false \
 	-Dtools= \
 	-Dbuild-tests=false \
 	-Dhtml-docs=disabled
+
+# The GPU's driver: Panfrost, with the build machine's compilers for its
+# precompiled kernels (host-mesa3d-px2, above), or Lima (Config.in), which
+# has none to precompile. Mesa's mesa-clc and precomp-compiler take enabled,
+# system or auto, and no disabled (meson.options); with auto, meson.build
+# builds the OpenCL compiler only for a driver in with_driver_using_cl or with
+# precomp-compiler=enabled, and Lima is neither, so it builds none
+ifeq ($(BR2_PACKAGE_MESA3D_PX2_LIMA),y)
+MESA3D_PX2_GPU = lima
+MESA3D_PX2_CONF_OPTS += -Dmesa-clc=auto -Dprecomp-compiler=auto
+else
+MESA3D_PX2_GPU = panfrost
+MESA3D_PX2_DEPENDENCIES += host-mesa3d-px2
+MESA3D_PX2_CONF_OPTS += -Dmesa-clc=system -Dprecomp-compiler=system
+endif
 
 # Desktop OpenGL needs a library a program can load: SDL, asked for an OpenGL
 # context, loads libGL.so.1 or else libOpenGL.so.0 (its SDL_egl.c), and

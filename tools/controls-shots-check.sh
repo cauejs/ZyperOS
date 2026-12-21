@@ -184,6 +184,12 @@ for dev in $(python3 tools/handhelds.py list); do
 		fails=$((fails + 1))
 	fi
 	measured=$(sed -n 's/^handheld-box: \([0-9]*\) poses of the Controls tab.*/\1/p' "$D/one.log")
+	# A handheld with no drawing of its own yet (docs/porting.md, step 5)
+	# shows none on the tab: nothing to measure, and nothing measured
+	if grep -q '^handheld-box: no drawing of its own' "$D/one.log"; then
+		[ "${measured:-x}" = 0 ] || fail "the $dev has no drawing and the box check measured ${measured:-no} poses"
+		continue
+	fi
 	[ "${measured:-0}" -gt 10000 ] || fail "the box check measured ${measured:-no} poses of the $dev's Controls tab"
 done
 

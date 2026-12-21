@@ -125,6 +125,20 @@ ifneq ($(findstring rg35xxsp,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
 $(LINUX_DIR)/.stamp_configured: | linux-firmware wireless-regdb
 LINUX_PRE_BUILD_HOOKS += RG35XXSP_LINUX_ADD_FILES
 endif
+# The GA36-MB's device trees (board/ga36/dts: goodluckOS's board files and
+# ZyperOS's tree for each panel), copied into mainline's 32-bit allwinner
+# folder, beside the sun8i-a33.dtsi and axp223.dtsi they include, and given
+# rules there
+define GA36_LINUX_ADD_DTS
+	cp $(BR2_EXTERNAL_PX2_PATH)/board/ga36/dts/*.dts $(BR2_EXTERNAL_PX2_PATH)/board/ga36/dts/*.dtsi \
+		$(@D)/arch/arm/boot/dts/allwinner/
+	grep -q sun8i-a33-ga36-panel1-zyperos $(@D)/arch/arm/boot/dts/allwinner/Makefile || \
+		printf '%s\n' 'dtb-$$(CONFIG_MACH_SUN8I) += sun8i-a33-ga36-panel1-zyperos.dtb sun8i-a33-ga36-panel2-zyperos.dtb' \
+		>> $(@D)/arch/arm/boot/dts/allwinner/Makefile
+endef
+ifneq ($(findstring sun8i-a33-ga36,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
+LINUX_PRE_BUILD_HOOKS += GA36_LINUX_ADD_DTS
+endif
 # The BatleXP G350's device trees (board/g350/dts: ROCKNIX's and ZyperOS's
 # over it), on the Pixel 2's rk3326.dtsi and the R36S's copy of ROCKNIX's
 # rk3326-gameconsole-r3xs.dtsi (the same file in ROCKNIX for both), built

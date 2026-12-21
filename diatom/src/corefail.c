@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#define EM_ARM     40
 #define EM_X86_64  62
 #define EM_AARCH64 183
 
@@ -13,6 +14,8 @@ unsigned corefail_machine(void)
 	return EM_AARCH64;
 #elif defined(__linux__) && defined(__x86_64__)
 	return EM_X86_64;
+#elif defined(__linux__) && defined(__arm__)
+	return EM_ARM;
 #else
 	return 0;
 #endif
@@ -29,9 +32,10 @@ const char *corefail_word(corefail_why why)
 	}
 }
 
-/* What the file's first bytes say: 1 an ELF of this build's kind (64-bit,
- * little-endian, `want`'s machine), 0 an ELF of another, -1 not an ELF, -2
- * not readable. With want 0 any ELF is of another kind. */
+/* What the file's first bytes say: 1 an ELF of this build's kind
+ * (little-endian, `want`'s machine and its class: 32-bit for 32-bit ARM,
+ * 64-bit for the others), 0 an ELF of another, -1 not an ELF, -2 not
+ * readable. With want 0 any ELF is of another kind. */
 static int elf_kind(const char *path, unsigned want)
 {
 	unsigned char h[20];
@@ -43,7 +47,7 @@ static int elf_kind(const char *path, unsigned want)
 	fclose(f);
 	if (n < sizeof h || h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') return -1;
 	if (want == 0) return 0;
-	if (h[4] != 2 || h[5] != 1) return 0;               /* ELFCLASS64, ELFDATA2LSB */
+	if (h[4] != (want == EM_ARM ? 1 : 2) || h[5] != 1) return 0;   /* ELFCLASS32 or 64, ELFDATA2LSB */
 	return (unsigned)(h[18] | (h[19] << 8)) == want ? 1 : 0;
 }
 

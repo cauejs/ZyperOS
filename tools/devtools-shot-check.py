@@ -172,6 +172,7 @@ def shot(d, out, name, *args):
     ck(r.returncode == 0 and path.is_file(), "%s: the shot failed (exit %d)" % (name, r.returncode))
     ck(not cut, "%s: %s" % (name, "; ".join(cut)))
     shot.layout = next((l.split()[-1] for l in lines if l.startswith("devtools: layout ")), None)
+    shot.no_model = "devtools: model: none" in lines
     return path.read_bytes() if path.is_file() else None
 
 
@@ -202,6 +203,8 @@ def main():
                 for s in SHOTS:
                     frames[(s, theme)] = shot(d, out, "%s-%s" % (s, theme), "--device", dev, "--theme", theme,
                                               "--devtools", s)
+                    if s == "model":
+                        model_none = shot.no_model
                     if s == "power":
                         # the readout beside the rows on a wide canvas alone
                         want = "wide" if dev in WIDE else "stacked"
@@ -216,6 +219,11 @@ def main():
                 ck(on is not None and off is not None and on != off,
                    "%s %s: About's tab is the same with Developer Mode on and off" % (dev, theme))
                 for x, y in PAIRS:
+                    # A handheld with no drawing yet (docs/porting.md, step
+                    # 5; profile.h's model, NULL) has no key to light: its
+                    # page says so, lit or not
+                    if (x, y) == ("model", "model-lit") and model_none:
+                        continue
                     ck(frames[(x, theme)] != frames[(y, theme)], "%s %s: %s draws as %s" % (dev, theme, y, x))
             for s in SHOTS:
                 ck(frames[(s, "light")] != frames[(s, "dark")], "%s %s: the same in both themes" % (dev, s))

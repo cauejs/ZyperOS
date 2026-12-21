@@ -78,7 +78,16 @@ PORTS = {"brick": ("diatom/port/brick.c", "UPRIGHT_BRICK"),
          "brickpro": ("diatom/port/brick.c", "UPRIGHT_BRICKPRO"),
          # port/smartpros.c is port/pixel2.c with its keys, levels and
          # clocks: its hooks and PRESENT_TOP_DOWN are pixel2.c's
-         "smartpros": ("diatom/port/pixel2.c", "UPRIGHT_SMARTPROS")}
+         "smartpros": ("diatom/port/pixel2.c", "UPRIGHT_SMARTPROS"),
+         # port/ga36.c is port/pixel2.c with its keys, on Mesa's Lima, which
+         # has OpenGL ES 2.0 alone: drawn on 2.0 (diatom/port/gles_compat.h)
+         "ga36": ("diatom/port/pixel2.c", "UPRIGHT_GA36")}
+# Handhelds whose Diatom draws on OpenGL ES 2.0 (the drawing's every
+# picture and a GPU core's frames on an ES 2 context, with no GPU shaders
+# in their profile), run as
+# well as those with GPU shaders, each also as a driver without
+# EXT_unpack_subimage would (a frame's rows uploaded one by one)
+GLES2 = {"ga36"}
 
 
 def skip(why):
@@ -140,7 +149,13 @@ def gpu_handhelds():
 
 def run(cc, B):
     failed = False
-    for name in gpu_handhelds():
+    gpu = gpu_handhelds()
+    runs = [(n, "") for n in gpu]
+    for n in sorted(GLES2):
+        if n not in gpu:
+            runs.append((n, ""))
+        runs.append((n, "-DUPRIGHT_NO_UNPACK_SUBIMAGE"))
+    for name, extra in runs:
         if name not in PORTS:
             print("FAIL %s (config/handhelds) has Diatom draw on the GPU and no half in "
                   "tools/gpu-upright-check.py's PORTS: give it its port's file and its -DUPRIGHT_ "
@@ -149,12 +164,12 @@ def run(cc, B):
             continue
         port_file, model = PORTS[name]
         flag = top_down(port_file)
-        exe = B / ("upright-" + name)
-        build = ("%s -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -D%s %s "
+        exe = B / ("upright-" + name + ("-rows" if extra else ""))
+        build = ("%s -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -D%s %s %s "
                  "-Idiatom/include -Idiatom/src -Idiatom/port $(pkg-config --cflags egl glesv2 sdl2) "
                  "-o %s diatom/test/upright_test.c diatom/port/osdbar.c diatom/port/hud.c "
                  "$(pkg-config --libs egl glesv2 sdl2) -lm -lpthread"
-                 % (cc, model, flag or "", exe))
+                 % (cc, model, flag or "", extra, exe))
         r = sh(build, cwd=ROOT)
         if r.returncode:
             print("FAIL could not build %s's half: %s\n%s" % (name, build, r.stderr))

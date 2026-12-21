@@ -85,10 +85,31 @@ static void view_free(sysview *v)
  * (show_off_systems).
  *
  * A system whose cores need GPU frames on a handheld without them
- * (config/systems.cfg's needs lines, plat_gpu_frames: the Brick today) leaves
- * the home with its listing let go, and it is no row of Home Systems either,
+ * (config/systems.cfg's needs lines, plat_gpu_frames), or where none of its
+ * cores can draw (gpu_core_runs), leaves the home with its listing let go, and it is no row of Home Systems either,
  * as it could not be turned on. Its games leave Favorites, Recents and the
  * resume at boot with it, so none reaches a core that cannot run it. */
+/* Whether one of `s`'s cores draws here: a libretro core ZyperOS builds
+ * for this launcher's architecture (an arch line) on the OpenGL ES the
+ * device's GPU frames give (a gles line: the GA36-MB's Lima is ES 2.0, and
+ * Mupen64Plus-Next is ES 3), or a program its script runs, when that is on
+ * the card (the Pixel 2's standalone Flycast) */
+static bool gpu_core_runs(const app *a, const system_cfg *s)
+{
+	char core[CFG_STR];
+	int k;
+
+	if (!plat_gpu_frames()) return false;
+	for (k = 0; cfg_core_at(s, k, core, sizeof core); k++) {
+		if (!strncmp(core, "run:", 4) || !strcmp(core, "port")) {
+			if (core_present(core)) return true;
+		} else if (cfg_core_built(&a->sys, core, cfg_build_arch()) &&
+		           cfg_core_gles(&a->sys, core) <= plat_gpu_gles())
+			return true;
+	}
+	return false;
+}
+
 static void hide_empty_systems(app *a)
 {
 	system_cfg *off_sys = NULL;
@@ -101,7 +122,7 @@ static void hide_empty_systems(app *a)
 		sysview *v = &a->view[i];
 
 		if (v->list.count <= 0) continue;
-		if (a->sys.systems[i].needs_gpu_frames && !plat_gpu_frames()) {
+		if (a->sys.systems[i].needs_gpu_frames && !gpu_core_runs(a, &a->sys.systems[i])) {
 			view_free(v);
 			gpu++;
 			continue;
@@ -141,7 +162,7 @@ static void hide_empty_systems(app *a)
 		fprintf(stderr, "scan: %d of them off the home (MENU > Home Systems), "
 		        "%d kept for Favorites and Recents\n", off, kept);
 	if (gpu)
-		fprintf(stderr, "scan: %d of them need GPU frames, which this handheld has not\n", gpu);
+		fprintf(stderr, "scan: %d of them need GPU frames, which this handheld has not for their cores\n", gpu);
 	a->sys.count = n;
 	for (i = 0; i < kept; i++) {
 		a->sys.systems[n + i] = off_sys[i];

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * ZyperOS on the GA36-MB, Allwinner A33, panel 2 (plastron's board/ga36).
+ *
+ * The board is goodluckOS's tree (CodeZombie/goodluckOS at
+ * b0ced460d6145b75c11cf87cfa79f0fdd10eb88f, kernel/dts, GPL-2.0, copied
+ * unchanged beside this file): its keys, sticks, PMIC rails, codec, panel
+ * and LEDs are read from the stock card's script.bin and its BSP modules.
+ * Over it, ZyperOS's own:
+ *
+ * - the backlight in 256 linear steps, 0 to 255, as ZyperOS's levels take
+ *   it (src/device/ga36_levels.h). goodluckOS's 0 to 100 in eleven steps
+ *   gives the launcher's twelve rungs nothing to land on. The PWM is the
+ *   stock card's (script.bin: lcd_pwm_ch 0, 20 kHz, not inverted).
+ */
+/dts-v1/;
+#include "ga36mb-a33.dtsi"
+#include "panel-2.dtsi"
+
+/ {
+	model = "GA36-MB A33 (ZyperOS)";
+};
+
+&backlight {
+	brightness-levels = <0 255>;
+	num-interpolated-steps = <255>;
+	default-brightness-level = <128>;
+};

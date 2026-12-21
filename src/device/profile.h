@@ -129,6 +129,10 @@ typedef struct device_profile {
 	/* Diatom gives a core that asks for one a GPU to draw its frames on
 	 * (SET_HW_RENDER): the Dreamcast's, the N64's, the PSP's, Saturn's */
 	bool gpu_frames;
+	/* Its GPU frames are OpenGL ES 2.0 alone (the GA36-MB's Lima on the
+	 * Mali-400): a core that draws on ES 3 has no shelf here
+	 * (config/systems.cfg's gles lines, src/shelfbuild.c) */
+	bool gpu_frames_gles2;
 	bool speaker_mono;       /* one built-in speaker */
 	/* The volume boost's cells past the top (src/boost.h, DESIGN.md 11.6),
 	 * each BOOST_DB_CELL dB; 0 for BOOST_VOL_CELLS, every handheld's six.
@@ -363,6 +367,9 @@ bool plat_gpu_shaders(void);
  * gpu_frames): the systems that need it (config/systems.cfg's needs lines)
  * have no shelf where it cannot, and their games say why they do not start */
 bool plat_gpu_frames(void);
+/* The OpenGL ES version a core's GPU frames get here: 0 without GPU frames,
+ * 2 where they are ES 2.0 alone (gpu_frames_gles2), else 3 */
+int plat_gpu_gles(void);
 /* Whether the built-in speaker is one speaker, as on the GKD Pixel 2, where
  * the Brick has two: Audio Channels' Auto is mono there and stereo on
  * everything else (src/audioout.h). */

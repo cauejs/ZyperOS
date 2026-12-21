@@ -13,6 +13,8 @@
 # history. The emulator binary is Diatom's, built in diatom/ (its own Makefile)
 # and taken from DIATOM_ELF at payload time.
 /vendor/
+# The same for a 32-bit card (the GA36-MB), from mk/build-armhf-cores.sh
+/vendor-armhf/
 
 # ScreenScraper credentials: the developer pair the build compiles in, and the
 # account check-ss logs in with. Read by the Makefile and tools/ss-check.c.

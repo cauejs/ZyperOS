@@ -13,6 +13,7 @@
  * The shaders themselves, and which filter takes which, are
  * port/gles_shaders.h's, which ZyperOS's PICO-8 shim draws with too. */
 #include "gles_shaders.h"
+#include "gles_compat.h"
 
 /* The level bar's and the disc's solid color */
 static const char *SOLID_SHADER =
@@ -26,9 +27,17 @@ static GLuint compile(GLenum type, const char *src)
 {
 	GLuint s = glCreateShader(type);
 	GLint ok = 0;
+	/* On OpenGL ES 2.0 the same shader as GLSL ES 1.00 (port/gles_compat.h) */
+	char *es2 = g_gles2 ? gles2_source(src, type == GL_FRAGMENT_SHADER) : NULL;
 
+	if (g_gles2 && !es2) {
+		glDeleteShader(s);
+		return 0;
+	}
+	if (es2) src = es2;
 	glShaderSource(s, 1, &src, NULL);
 	glCompileShader(s);
+	free(es2);
 	glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
 	if (!ok) {
 		char log[512];
@@ -38,6 +47,30 @@ static GLuint compile(GLenum type, const char *src)
 		return 0;
 	}
 	return s;
+}
+
+/* Whether the current context's GL_EXTENSIONS has NAME as a whole word */
+static bool gl_has_ext(const char *name)
+{
+	const char *ext = (const char *)glGetString(GL_EXTENSIONS), *p = ext;
+	size_t n = strlen(name);
+
+	while (p && (p = strstr(p, name))) {
+		if ((p == ext || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0')) return true;
+		p += n;
+	}
+	return false;
+}
+
+/* On OpenGL ES 2.0 (g_gles2, set by gl_start): what of 3.0 this driver
+ * still has, asked once the context is current (port/gles_objects.h) */
+static void gles2_caps(void)
+{
+	g_gles2_row_length = gl_has_ext("GL_EXT_unpack_subimage");
+	g_gles2_rgba8 = gl_has_ext("GL_OES_rgb8_rgba8");
+	port_logf(DIATOM_LOG_INFO, PORT_NAME ": OpenGL ES 2.0 (%s), EXT_unpack_subimage %s, "
+	          "OES_rgb8_rgba8 %s", (const char *)glGetString(GL_RENDERER),
+	          g_gles2_row_length ? "yes" : "no", g_gles2_rgba8 ? "yes" : "no");
 }
 
 /* A uniform's location, asked of the driver once a program and kept: by name
@@ -158,6 +191,38 @@ static void solid(float x, float y, float w, float h,
 	draw_quad(x, y, w, h, 0, 0, turned);
 }
 
+/* On OpenGL ES 2.0, which has no texture swizzle, what the bound texture's
+ * swizzle is on 3.0, for PROG to read it with (gles2_tex, port/gles_compat.h):
+ * BGR 1 swaps red and blue, OPAQUE 1 reads alpha as 1. Called where a
+ * texture is bound to draw; nothing on 3.0, where the texture says it. */
+static void gles2_swz(GLuint prog, int bgr, int opaque)
+{
+	if (g_gles2) glUniform2f(uloc(prog, "u_swz"), (float)bgr, (float)opaque);
+}
+
+/* A frame whose rows are further apart than its width, on OpenGL ES 2.0
+ * without EXT_unpack_subimage: 2.0 reads the rows of an upload one after the
+ * other with nothing between (no GL_UNPACK_ROW_LENGTH), so each row goes up
+ * on its own, the texture made first at the frame's size. That is the
+ * specification's way to upload part of each row, not a stand-in for
+ * something missing. */
+static void upload_frame_rows(const mailbox_frame *f, size_t bpp, bool realloc_tex)
+{
+	GLenum type = bpp == 2 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
+	GLenum fmt  = bpp == 2 ? GL_RGB : GL_RGBA;
+	int y;
+
+	if (realloc_tex) {
+		glTexImage2D(GL_TEXTURE_2D, 0, fmt, f->w, f->h, 0, fmt, type, NULL);
+		g_tex_w = f->w;
+		g_tex_h = f->h;
+		g_tex_fmt = f->fmt;
+	}
+	for (y = 0; y < f->h; y++)
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, f->w, 1, fmt, type,
+		                f->pixels + (size_t)y * f->pitch);
+}
+
 /* Upload a mailbox frame into the frame texture. RGB565 goes up as is;
  * XRGB8888 goes up as bytes and the texture's swizzle puts B and R back and
  * pins alpha, so no shader needs to know which format it is drawing. */
@@ -169,17 +234,21 @@ static void upload_frame(const mailbox_frame *f)
 	if (f->gpu) return;             /* already a texture: the core drew it */
 	glBindTexture(GL_TEXTURE_2D, g_frame_tex);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	if (g_gles2 && !g_gles2_row_length && f->pitch != (size_t)f->w * bpp) {
+		upload_frame_rows(f, bpp, realloc_tex);
+		return;
+	}
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(f->pitch / bpp));
 	if (f->fmt == DIATOM_PIX_RGB565) {
 		if (realloc_tex)
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB565, f->w, f->h, 0,
+			glTexImage2D(GL_TEXTURE_2D, 0, g_gles2 ? GL_RGB : GL_RGB565, f->w, f->h, 0,
 			             GL_RGB, GL_UNSIGNED_SHORT_5_6_5, f->pixels);
 		else
 			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f->w, f->h,
 			                GL_RGB, GL_UNSIGNED_SHORT_5_6_5, f->pixels);
 	} else {
 		if (realloc_tex) {
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f->w, f->h, 0,
+			glTexImage2D(GL_TEXTURE_2D, 0, g_gles2 ? GL_RGBA : GL_RGBA8, f->w, f->h, 0,
 			             GL_RGBA, GL_UNSIGNED_BYTE, f->pixels);
 		} else {
 			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f->w, f->h,
@@ -188,9 +257,12 @@ static void upload_frame(const mailbox_frame *f)
 	}
 	if (realloc_tex) {
 		bool xrgb = f->fmt == DIATOM_PIX_XRGB8888;
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, xrgb ? GL_BLUE : GL_RED);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, xrgb ? GL_RED : GL_BLUE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+		/* On 2.0 the program reads it so instead (draw_scene's gles2_swz) */
+		if (!g_gles2) {
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, xrgb ? GL_BLUE : GL_RED);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, xrgb ? GL_RED : GL_BLUE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+		}
 		g_tex_w = f->w;
 		g_tex_h = f->h;
 		g_tex_fmt = f->fmt;
@@ -243,7 +315,8 @@ static void draw_level_bar(const osdbar_look *look, int theme, float alpha,
 		osdbar_render_look(px, w, h, w, s, theme, look, alpha, false);
 		glBindTexture(GL_TEXTURE_2D, g_osdbar_tex);
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+		glTexImage2D(GL_TEXTURE_2D, 0, g_gles2 ? GL_RGBA : GL_RGBA8, w, h, 0,
+		             GL_RGBA, GL_UNSIGNED_BYTE, px);
 		drawn = *look;
 		drawn_any = true;
 		drawn_theme = theme; drawn_a = a; drawn_gen = g_osd_colors_seen;
@@ -251,6 +324,7 @@ static void draw_level_bar(const osdbar_look *look, int theme, float alpha,
 	glBindTexture(GL_TEXTURE_2D, g_osdbar_tex);
 	glUseProgram(g_prog_plain);
 	glUniform1i(uloc(g_prog_plain, "u_tex"), 0);
+	gles2_swz(g_prog_plain, 1, 0);
 	glUniform2f(uloc(g_prog_plain, "u_size"), (float)w, (float)h);
 	draw_quad(roundf((g_surface_w - OSDBAR_W * s) / 2.0f), roundf((OSDBAR_Y - rise) * s),
 	          (float)w, (float)h, (float)w, (float)h, turned);
@@ -276,12 +350,14 @@ static void draw_hud(bool repaint, const char *text, const hud_style *st,
 		hud_place(st, s, w, h, g_surface_w, g_surface_h, &x, &y);
 		glBindTexture(GL_TEXTURE_2D, g_hud_tex);
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+		glTexImage2D(GL_TEXTURE_2D, 0, g_gles2 ? GL_RGBA : GL_RGBA8, w, h, 0,
+		             GL_RGBA, GL_UNSIGNED_BYTE, px);
 	}
 	if (!w || !h) return;
 	glBindTexture(GL_TEXTURE_2D, g_hud_tex);
 	glUseProgram(g_prog_plain);
 	glUniform1i(uloc(g_prog_plain, "u_tex"), 0);
+	gles2_swz(g_prog_plain, 1, 0);
 	glUniform2f(uloc(g_prog_plain, "u_size"), (float)w, (float)h);
 	draw_quad((float)x, (float)y, (float)w, (float)h, (float)w, (float)h, turned);
 }
@@ -390,6 +466,7 @@ static void draw_scene(const mailbox_frame *f, bool border, bool overlay_live, b
 		glBindTexture(GL_TEXTURE_2D, g_border_tex);
 		glUseProgram(g_prog_plain);
 		glUniform1i(uloc(g_prog_plain, "u_tex"), 0);
+		gles2_swz(g_prog_plain, 1, 1);
 		glUniform2f(uloc(g_prog_plain, "u_size"), (float)g_bd_tex_w, (float)g_bd_tex_h);
 		draw_quad(0.0f, 0.0f, (float)g_surface_w, (float)g_surface_h,
 		          (float)g_bd_tex_w, (float)g_bd_tex_h, turned);
@@ -399,9 +476,10 @@ static void draw_scene(const mailbox_frame *f, bool border, bool overlay_live, b
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 	/* Whatever alpha the core left in it, the panel gets 1 (see below) */
-	if (f->gpu) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+	if (f->gpu && !g_gles2) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
 	glUseProgram(prog);
 	glUniform1i(uloc(prog, "u_tex"), 0);
+	gles2_swz(prog, !f->gpu && f->fmt == DIATOM_PIX_XRGB8888, 1);
 	glUniform2f(uloc(prog, "u_size"),
 	            (float)(f->gpu ? f->tex_w : f->w), (float)(f->gpu ? f->tex_h : f->h));
 	if (soft) glUniform1f(uloc(prog, "u_strength"), (float)f->strength / 100.0f);
@@ -460,6 +538,7 @@ static void draw_scene(const mailbox_frame *f, bool border, bool overlay_live, b
 		glBindTexture(GL_TEXTURE_2D, g_overlay_tex);
 		glUseProgram(g_prog_plain);
 		glUniform1i(uloc(g_prog_plain, "u_tex"), 0);
+		gles2_swz(g_prog_plain, 1, 0);
 		glUniform2f(uloc(g_prog_plain, "u_size"),
 		            (float)g_ov_w, (float)g_ov_h);
 		draw_quad(x0, y0, ow, oh, (float)g_ov_w, (float)g_ov_h, turned);

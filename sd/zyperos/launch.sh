@@ -166,14 +166,16 @@ fi
 # freej2me.sh) where its core looks, Bios/, copied from ZyperOS/freej2me again
 # whenever a new ZyperOS brings another build of them: the .pin files name the
 # FreeJ2ME-Plus commit and what the jar and the runtime hold, compared with
-# built-ins. The core unpacks the runtime's archive itself, into
+# built-ins. The runtime is the one for the card's architecture
+# (freej2me_plus_runtime_linux-arm64.tar.gz, or linux-arm on a 32-bit card:
+# mk/payload.sh puts only that one there). The core unpacks it itself, into
 # Bios/freej2me_plus_runtime, when it changes
 pin_new=; pin_old=
 [ -f "$ZYPEROS_DIR/freej2me/.pin" ] && read -r pin_new < "$ZYPEROS_DIR/freej2me/.pin"
 [ -f "$BIOS_PATH/freej2me_plus.pin" ] && read -r pin_old < "$BIOS_PATH/freej2me_plus.pin"
 if [ -n "$pin_new" ] && [ "$pin_new" != "$pin_old" ]; then
 	cp "$ZYPEROS_DIR/freej2me/freej2me_plus-lr.jar" \
-	   "$ZYPEROS_DIR/freej2me/freej2me_plus_runtime_linux-arm64.tar.gz" "$BIOS_PATH/" &&
+	   "$ZYPEROS_DIR/freej2me/"freej2me_plus_runtime_linux-*.tar.gz "$BIOS_PATH/" &&
 		cp "$ZYPEROS_DIR/freej2me/.pin" "$BIOS_PATH/freej2me_plus.pin"
 fi
 

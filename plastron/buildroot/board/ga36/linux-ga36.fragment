@@ -1,0 +1,173 @@
+# The GA36-MB's kernel (Allwinner A33): kernel.org 7.2.9 with mainline's
+# sunxi_defconfig (ga36_defconfig), and over it what goodluckOS's kernel
+# turns on for this board (CodeZombie/goodluckOS at
+# b0ced460d6145b75c11cf87cfa79f0fdd10eb88f, kernel/Dockerfile), the two
+# drivers of patches/linux/0100, and what ZyperOS's system needs.
+
+# Booted by the stock card's Allwinner BSP U-Boot, which loads an Android
+# boot image from sector 172032 and starts it with ATAGs, not a device tree,
+# and with its own command line. The tree goes after the zImage
+# (post-image.sh) and the ATAGs' initrd into it, and the line is the
+# kernel's own: the initramfs's rootswitch mounts slot a's root
+# (zyperos.root), as on the RG35XX SP. As goodluckOS boots it.
+CONFIG_ARM_APPENDED_DTB=y
+CONFIG_ARM_ATAG_DTB_COMPAT=y
+CONFIG_CMDLINE="console=ttyS1,115200 loglevel=1 rdinit=/rdinit cma=64M zyperos.root=/dev/mmcblk0p2 zyperos.slot=a zyperos.trial=0 coherent_pool=4m"
+CONFIG_CMDLINE_FORCE=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+
+# Its cores: four Cortex-A7, NEON and VFPv4 (CONFIG_VFP and CONFIG_NEON;
+# the kernel has no VFPv4 switch of its own), up to the tree's 1.2 GHz
+CONFIG_SMP=y
+CONFIG_VFP=y
+CONFIG_NEON=y
+CONFIG_PREEMPT=y
+CONFIG_CPU_FREQ=y
+CONFIG_CPU_FREQ_STAT=y
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+CONFIG_CPU_FREQ_GOV_POWERSAVE=y
+CONFIG_CPU_FREQ_GOV_USERSPACE=y
+CONFIG_CPU_FREQ_GOV_ONDEMAND=y
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+
+# The AXP223 on the RSB: rails, battery, charger, POWER key
+CONFIG_SUNXI_RSB=y
+CONFIG_MFD_AXP20X=y
+CONFIG_MFD_AXP20X_RSB=y
+CONFIG_REGULATOR_AXP20X=y
+CONFIG_AXP20X_POWER=y
+CONFIG_BATTERY_AXP20X=y
+CONFIG_INPUT_AXP20X_PEK=y
+CONFIG_POWER_SUPPLY=y
+CONFIG_REGULATOR_FIXED_VOLTAGE=y
+
+# The display: the A33's DE and TCON over MIPI-DSI, the board's JD9366
+# panels (patches/linux/0100), the PWM backlight; Lima for the Mali-400 MP2
+CONFIG_DRM_SUN4I=y
+CONFIG_DRM_SUN6I_DSI=y
+CONFIG_DRM_MIPI_DSI=y
+CONFIG_DRM_PANEL_JD9366_GA36MB=y
+CONFIG_DRM_LIMA=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_BACKLIGHT_PWM=y
+CONFIG_PWM_SUN4I=y
+
+# Its controls: the gamepad on UART1 (patches/linux/0100), the volume keys
+# on the LRADC
+CONFIG_SERIAL_DEV_BUS=y
+CONFIG_SERIAL_DEV_CTRL_TTYPORT=y
+CONFIG_INPUT_JOYSTICK=y
+CONFIG_JOYSTICK_GA36MB=y
+CONFIG_KEYBOARD_SUN4I_LRADC=y
+CONFIG_INPUT_EVDEV=y
+CONFIG_INPUT_JOYDEV=y
+CONFIG_INPUT_MISC=y
+CONFIG_INPUT_UINPUT=y
+
+# Sound: the A33's codec and its analog part, the speaker's amplifier on PH9
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_SOC=y
+CONFIG_SND_SIMPLE_CARD=y
+CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
+CONFIG_SND_SUN4I_CODEC=y
+CONFIG_SND_SUN8I_CODEC=y
+CONFIG_SND_SUN8I_CODEC_ANALOG=y
+CONFIG_SND_USB=y
+CONFIG_SND_USB_AUDIO=y
+
+# Temperatures, for the levels and On-Screen Stats
+CONFIG_THERMAL=y
+CONFIG_THERMAL_OF=y
+CONFIG_CPU_THERMAL=y
+CONFIG_THERMAL_GOV_STEP_WISE=y
+CONFIG_SUN8I_THERMAL=y
+# The A33's thermal sensor is the GPADC's: sun8i-a33.dtsi's ths node,
+# "allwinner,sun8i-a33-ths", is sun4i-gpadc-iio's, not sun8i_thermal's.
+# Without it no thermal zone exists (seen on a unit, 2026-12-19: no
+# thermal_zone0); goodluckOS's config turns it on.
+CONFIG_IIO=y
+CONFIG_SUN4I_GPADC=y
+
+# The hardware watchdog plastron's hwdog pets (ZyperOS's docs/porting.md,
+# step 4), which a shutdown can stop
+CONFIG_WATCHDOG=y
+CONFIG_WATCHDOG_CORE=y
+CONFIG_SUNXI_WATCHDOG=y
+# CONFIG_WATCHDOG_NOWAYOUT is not set
+
+# USB: the OTG port's host and gadget (File Transfer, SSH over the cable)
+CONFIG_USB=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_EHCI_HCD_PLATFORM=y
+CONFIG_USB_OHCI_HCD=y
+CONFIG_USB_OHCI_HCD_PLATFORM=y
+CONFIG_USB_MUSB_HDRC=y
+CONFIG_USB_MUSB_SUNXI=y
+CONFIG_USB_MUSB_DUAL_ROLE=y
+CONFIG_PHY_SUN4I_USB=y
+CONFIG_USB_STORAGE=y
+CONFIG_USB_GADGET=y
+CONFIG_USB_LIBCOMPOSITE=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_SERIAL=y
+CONFIG_USB_CONFIGFS_ACM=y
+CONFIG_USB_CONFIGFS_NCM=y
+CONFIG_USB_CONFIGFS_ECM=y
+CONFIG_USB_CONFIGFS_RNDIS=y
+CONFIG_USB_CONFIGFS_MASS_STORAGE=y
+CONFIG_USB_CONFIGFS_F_FS=y
+CONFIG_HID_SUPPORT=y
+CONFIG_HID_GENERIC=y
+
+# The card: the squashfs roots with LZ4 (ZyperOS's slots), the games
+# partition's exFAT, the boot partition's FAT
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_LZ4=y
+CONFIG_SQUASHFS_XZ=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_EXT4_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_EXFAT_DEFAULT_IOCHARSET="utf8"
+CONFIG_VFAT_FS=y
+CONFIG_NLS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+CONFIG_OVERLAY_FS=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_TMPFS=y
+
+# 512 MB of RAM: zram swap (plastron's zyperos-zram), and CMA for the
+# display's and Lima's buffers (cma=64M on the line above)
+CONFIG_SWAP=y
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
+CONFIG_ZRAM_BACKEND_LZ4=y
+CONFIG_ZRAM_DEF_COMP_LZ4=y
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+
+# What ZyperOS's programs use
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_CGROUPS=y
+CONFIG_NAMESPACES=y
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_LEDS_CLASS=y
+CONFIG_LEDS_GPIO=y
+CONFIG_LEDS_TRIGGERS=y
+CONFIG_FW_LOADER=y
+
+# SysRq, for a crash's report (ZyperOS's check-sysrq), and each task's I/O,
+# which the launcher's stats read (check-taskio), as on every board
+CONFIG_MAGIC_SYSRQ=y
+CONFIG_TASKSTATS=y
+CONFIG_TASK_XACCT=y
+CONFIG_TASK_IO_ACCOUNTING=y
