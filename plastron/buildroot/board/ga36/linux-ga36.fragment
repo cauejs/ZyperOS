@@ -4,16 +4,13 @@
 # b0ced460d6145b75c11cf87cfa79f0fdd10eb88f, kernel/Dockerfile), the two
 # drivers of patches/linux/0100, and what ZyperOS's system needs.
 
-# Booted by the stock card's Allwinner BSP U-Boot, which loads an Android
-# boot image from sector 172032 and starts it with ATAGs, not a device tree,
-# and with its own command line. The tree goes after the zImage
-# (post-image.sh) and the ATAGs' initrd into it, and the line is the
-# kernel's own: the initramfs's rootswitch mounts slot a's root
-# (zyperos.root), as on the RG35XX SP. As goodluckOS boots it.
-CONFIG_ARM_APPENDED_DTB=y
-CONFIG_ARM_ATAG_DTB_COMPAT=y
-CONFIG_CMDLINE="console=ttyS1,115200 loglevel=1 rdinit=/rdinit cma=64M zyperos.root=/dev/mmcblk0p2 zyperos.slot=a zyperos.trial=0 coherent_pool=4m"
-CONFIG_CMDLINE_FORCE=y
+# Booted by ZyperOS's own U-Boot (board/ga36/boot-slot.cmd), which passes
+# the panel's device tree and the command line, the slot's root and the
+# initramfs whose rootswitch mounts it, as on the RG35XX SP. No tree after
+# the zImage and no line of the kernel's own: those were for the stock BSP
+# U-Boot, which started it with ATAGs.
+# CONFIG_ARM_APPENDED_DTB is not set
+CONFIG_CMDLINE=""
 CONFIG_BLK_DEV_INITRD=y
 CONFIG_RD_GZIP=y
 

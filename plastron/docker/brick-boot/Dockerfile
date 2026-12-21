@@ -11,7 +11,8 @@ RUN rm -f /etc/apt/sources.list.d/* && \
 	apt-get update && apt-get install -y --no-install-recommends \
 		build-essential bison flex bc ca-certificates wget libssl-dev \
 		libgnutls28-dev python3 python3-dev python3-setuptools \
-		python3-pyelftools swig device-tree-compiler uuid-dev && \
+		python3-pyelftools swig device-tree-compiler uuid-dev \
+		gcc-arm-linux-gnueabihf && \
 	rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -u 1000 builder

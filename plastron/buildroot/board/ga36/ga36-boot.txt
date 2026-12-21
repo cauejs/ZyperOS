@@ -1,0 +1,9 @@
+# The GA36-MB card's boot settings, read by its boot script before it starts
+# Linux. Edit on any computer; a line starting with # is off.
+#
+# BLACK SCREEN? GA36-MB units come with one of two panels (screens), and the
+# card cannot tell which one yours has. With nothing set here it drives
+# panel 1. If the screen stays black, take the # off the zy_panel line
+# below, put 2 after the =, save, and start the unit again.
+# The two values are 1 and 2; anything else is panel 1.
+#zy_panel=2

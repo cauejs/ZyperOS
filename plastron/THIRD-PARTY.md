@@ -449,14 +449,15 @@ Diatom's.
   `buildroot/board/ga36/patches/linux` holds the three.
 - **The device trees**, `buildroot/board/ga36/dts/ga36mb.dtsi`,
   `ga36mb-a33.dtsi`, `panel-1.dtsi` and `panel-2.dtsi`, goodluckOS's at the
-  same commit, unchanged (GPL-2.0, as goodluckOS is), and plastron's two
+  same commit (GPL-2.0, as goodluckOS is), `ga36mb-a33.dtsi` with the
+  headset detector's interrupt added, and plastron's two
   `sun8i-a33-ga36-panel{1,2}-zyperos.dts` over them. The dts README says
   which file is which.
-- **No boot loader is committed or built.** The GA36-MB starts from
-  Allwinner's boot0 and BSP U-Boot on its own stock card, as goodluckOS
-  does: `scripts/ga36-card.sh` copies them from the owner's own card into
-  the image, on the owner's computer. They are never part of this
-  repository or of a release.
+- **The boot loader** is mainline U-Boot v2026.04 (GPL-2.0+), built by
+  `scripts/build-ga36-bootloader.sh` from its Sinlinx_SinA33_defconfig and
+  `buildroot/board/ga36/u-boot/u-boot-ga36.fragment`, into
+  `buildroot/board/ga36/bootloader/u-boot-sunxi-with-spl.bin`. None of the
+  stock card's Allwinner boot0 or BSP U-Boot is used.
 
 ## Files in this repository that aren't plastron's
 

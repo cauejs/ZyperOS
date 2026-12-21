@@ -57,6 +57,7 @@ BR2_PACKAGE_RG35XXSP_ROOTSWITCH=y
 BR2_PACKAGE_HOST_DOSFSTOOLS=y
 BR2_PACKAGE_HOST_GENIMAGE=y
 BR2_PACKAGE_HOST_MTOOLS=y
+BR2_PACKAGE_HOST_UBOOT_TOOLS=y
 
 # The display and its GPU: Mesa's Lima for the Mali-400 MP2
 # (package/mesa3d-px2's Lima option), SDL2 straight to the display

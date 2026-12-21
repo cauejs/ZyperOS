@@ -1,13 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The GA36-MB's card, sdcard.img and sdcard-panel2.img in output-ga36/images
-# (genimage.cfg says the layout and why the stock boot loader stays): the
-# initramfs whose one program is rootswitch, as on the RG35XX SP; for each
-# panel the zImage with that panel's device tree after it (the BSP U-Boot
-# passes ATAGs, and CONFIG_ARM_APPENDED_DTB takes the tree from there), in
-# an Android boot image with the initramfs, which is what the BSP U-Boot
-# loads; the first bootstate.txt; genimage; and root B moved to the table's
-# fourth entry, as board/zyperos/post-image-slots.sh does on every MBR card.
+# The GA36-MB's card, output-ga36/images/sdcard.img (genimage.cfg says the
+# layout): the initramfs whose one program is rootswitch, both panels' trees
+# under the names boot-prelude.cmd picks, the boot loader, then the A/B
+# card every MBR board makes (board/zyperos/post-image-slots.sh: boot.scr,
+# bootstate.txt, genimage, root B to partition 4), as the RG35XX SP's.
 set -eu
 BOARD_DIR=$(dirname "$0")
 export SOURCE_DATE_EPOCH=1791936000
@@ -25,36 +22,20 @@ rm -r "$D"
 for p in 1 2; do
 	dtb=$BINARIES_DIR/sun8i-a33-ga36-panel$p-zyperos.dtb
 	[ -f "$dtb" ] || { echo "ga36 post-image: no $(basename "$dtb") from the kernel build" >&2; exit 1; }
-	cat "$BINARIES_DIR/zImage" "$dtb" > "$BINARIES_DIR/zImage-panel$p"
-	python3 "$BR2_EXTERNAL_PX2_PATH/../scripts/mkbootimg-v0.py" \
-		"$BINARIES_DIR/zImage-panel$p" "$BINARIES_DIR/initramfs.cpio.gz" "$BINARIES_DIR/boot-panel$p.img"
+	cp "$dtb" "$BINARIES_DIR/ga36-panel$p.dtb"
 done
+cp "$BOARD_DIR/ga36-boot.txt" "$BINARIES_DIR/"
+[ -f "$BOARD_DIR/bootloader/u-boot-sunxi-with-spl.bin" ] ||
+	{ echo "ga36 post-image: no boot loader: make -C plastron ga36-bootloader first" >&2; exit 1; }
+cp "$BOARD_DIR/bootloader/u-boot-sunxi-with-spl.bin" "$BINARIES_DIR/"
 
-VERSION=$(sed -n 's/^version //p' "$TARGET_DIR/etc/zyperos/system" 2>/dev/null || true)
-printf 'slot=a\ntrial=0\ntry=0\nfell=-\na=%s\nb=-\n' "${VERSION:--}" > "$BINARIES_DIR/bootstate.txt"
+sh "$BR2_EXTERNAL_PX2_PATH/board/zyperos/post-image-slots.sh" "$BOARD_DIR" "$BOARD_DIR/boot-slot.cmd" rootfs
 
-support/scripts/genimage.sh -c "$BOARD_DIR/genimage.cfg"
-
-# Root B to partition 4, the games partition the first boot adds staying 3
-# (board/px2's etc/init.d/datapart), as post-image-slots.sh does
-for img in sdcard.img sdcard-panel2.img; do
-	python3 - "$BINARIES_DIR/$img" <<'PY'
-import struct, sys
-p = sys.argv[1]
-with open(p, "r+b") as f:
-    mbr = bytearray(f.read(512))
-    e = lambda i: 446 + 16 * i
-    third, fourth = mbr[e(2):e(2) + 16], mbr[e(3):e(3) + 16]
-    if any(fourth) or not any(third):
-        sys.exit("ga36 post-image: the image's table is not boot, root A, root B")
-    mbr[e(3):e(3) + 16] = third
-    mbr[e(2):e(2) + 16] = bytes(16)
-    f.seek(0)
-    f.write(mbr)
-    start, size = struct.unpack("<II", third[8:16])
-    print("ga36 post-image: %s: root B is partition 4, sectors %d to %d" % (p, start, start + size))
-PY
-	# And the boot image where the BSP U-Boot reads it
-	dd if="$BINARIES_DIR/$img" bs=512 skip=172032 count=1 2>/dev/null | head -c 8 | grep -q 'ANDROID!' ||
-		{ echo "ga36 post-image: $img has no boot image at sector 172032" >&2; exit 1; }
+fail() { echo "ga36 post-image: $*" >&2; exit 1; }
+for f in Image initramfs.cpio.gz ga36-panel1.dtb ga36-panel2.dtb; do
+	"$HOST_DIR/bin/mdir" -i "$BINARIES_DIR/boot.vfat" "::a/$f" > /dev/null 2>&1 || fail "boot.vfat has no a/$f"
 done
+"$HOST_DIR/bin/mdir" -i "$BINARIES_DIR/boot.vfat" "::ga36-boot.txt" > /dev/null 2>&1 || fail "boot.vfat has no ga36-boot.txt"
+# The boot ROM's loader where it reads it: the eGON.BT0 header at 8 KiB
+dd if="$BINARIES_DIR/sdcard.img" bs=1 skip=8196 count=8 2>/dev/null | grep -q 'eGON.BT0' ||
+	fail "sdcard.img has no SPL (eGON.BT0) at 8 KiB"

@@ -50,7 +50,7 @@ STAMP += -e PLASTRON_CLEAN=$(CLEAN) -e PLASTRON_DEV=$(filter 0 1,$(DEV))
 # on, and the build goes on with nothing waiting for it
 DOCKER_RUN := docker run --rm -t --init $(STAMP) -v $(CURDIR):/src:ro $(SOURCES) -v $(VOLUME):/work $(IMAGE)
 
-.PHONY: gauge-check charge-limit-check start-soc-check push all builder volume cores image base lib32 qemu sdk brick brick-fetch brick-inputs brick-kernel smartpro smartpro-kernel brick-bootloader smartpro-bootloader smartpros smartpros-fetch smartpros-inputs smartpros-kernel smartpros-bootloader brick-probe r36s r36s-kernel ga36 ga36-card rg35xxsp rg35xxsp-kernel rg35xxsp-bootloader kernel-config kernel-config-check g350 g350-kernel bootloader shell linux-rebuild copy-out clean-output release release-pixel2 release-brick release-r36s release-g350 release-smartpros release-rg35xxsp release-qemu third-party third-party-r36s third-party-g350 third-party-smartpros third-party-rg35xxsp
+.PHONY: gauge-check charge-limit-check start-soc-check push all builder volume cores image base lib32 qemu sdk brick brick-fetch brick-inputs brick-kernel smartpro smartpro-kernel brick-bootloader smartpro-bootloader smartpros smartpros-fetch smartpros-inputs smartpros-kernel smartpros-bootloader brick-probe r36s r36s-kernel ga36 ga36-bootloader rg35xxsp rg35xxsp-kernel rg35xxsp-bootloader kernel-config kernel-config-check g350 g350-kernel bootloader shell linux-rebuild copy-out clean-output release release-pixel2 release-brick release-r36s release-g350 release-smartpros release-rg35xxsp release-qemu third-party third-party-r36s third-party-g350 third-party-smartpros third-party-rg35xxsp
 
 all: image
 
@@ -265,11 +265,9 @@ smartpro-bootloader: volume
 
 # The GA36-MB (Allwinner A33, an "R36" clone: ZyperOS's docs/devices/ga36.md):
 # its own 32-bit system (FLAVOR=ga36, configs/ga36_defconfig), in
-# output-ga36, out/ga36-sdcard.img. That image has no boot loader: the
-# card boots with the stock card's own (board/ga36/genimage.cfg says why),
-# which make ga36-card puts in from a copy of the first 128 MiB of the
-# stock card, STOCK=, never kept in this repository:
-#   make ga36-card STOCK=ga36-stock-128M.img  ->  out/ga36-card.img
+# output-ga36, out/ga36-sdcard.img, the whole card: its boot loader is
+# mainline U-Boot from make ga36-bootloader, in board/ga36/bootloader/
+# (board/ga36/genimage.cfg).
 # Its cores are 32-bit, from ZyperOS's mk/build-armhf-cores.sh, in
 # vendor-armhf/ beside vendor/ (GA36_VENDOR): mounted where the aarch64
 # cores are for the other images. mk/payload.sh refuses a core of another
@@ -282,10 +280,6 @@ ga36: builder volume
 		$(patsubst $(ZYPEROS_VENDOR):%,$(GA36_VENDOR):%,$(SOURCES)) \
 		-v $(VOLUME):/work $(IMAGE) env FLAVOR=ga36 sh /src/scripts/build.sh $(GA36_TARGET)
 	$(if $(GA36_TARGET),,$(MAKE) copy-out OUTPUT=output-ga36 CARD=ga36-sdcard.img)
-
-ga36-card:
-	@[ -n "$(STOCK)" ] || { echo "make ga36-card STOCK=<a copy of the stock card's first 128 MiB>" >&2; exit 1; }
-	sh scripts/ga36-card.sh "$(STOCK)" out/ga36-sdcard.img out/ga36-card.img
 
 # The RG35XX SP (Allwinner H700): ZyperOS on the Pixel 2's system with
 # the SP's kernel, device tree, card and launcher (FLAVOR=rg35xxsp, configs/
@@ -327,6 +321,18 @@ rg35xxsp-bootloader: volume
 		--user root $(BRICK_BOOT_IMAGE) sh -c 'cp /work/rg35xxsp-boot/u-boot-sunxi-with-spl.bin /out/ && \
 		chown $(shell id -u):$(shell id -g) /out/u-boot-sunxi-with-spl.bin'
 	@ls -l buildroot/board/rg35xxsp/bootloader/u-boot-sunxi-with-spl.bin
+
+# The GA36-MB's boot loader, mainline U-Boot for the A33
+# (scripts/build-ga36-bootloader.sh), into board/ga36/bootloader/
+ga36-bootloader: volume
+	docker build -q -t $(BRICK_BOOT_IMAGE) docker/brick-boot
+	docker run --rm -v $(CURDIR):/src:ro -v $(VOLUME):/work $(BRICK_BOOT_IMAGE) \
+		sh /src/scripts/build-ga36-bootloader.sh
+	mkdir -p buildroot/board/ga36/bootloader
+	docker run --rm -v $(VOLUME):/work -v $(CURDIR)/buildroot/board/ga36/bootloader:/out \
+		--user root $(BRICK_BOOT_IMAGE) sh -c 'cp /work/ga36-boot/u-boot-sunxi-with-spl.bin /out/ && \
+		chown $(shell id -u):$(shell id -g) /out/u-boot-sunxi-with-spl.bin'
+	@ls -l buildroot/board/ga36/bootloader/u-boot-sunxi-with-spl.bin
 
 # The TrimUI Smart Pro S's kernel: Allwinner's Linux 5.15 BSP for the A523
 # with board/smartpros/linux (scripts/build-smartpros-kernel.sh), in the

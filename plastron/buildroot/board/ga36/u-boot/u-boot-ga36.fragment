@@ -1,0 +1,34 @@
+# What the GA36-MB adds to U-Boot v2026.04's Sinlinx_SinA33_defconfig, the
+# A33 board whose DRAM settings are the GA36's (DRAM_CLK 552, DRAM_ZQ 15291,
+# both in its defconfig), and why each line is here. Every value is the
+# stock card's: boot0's own DRAM block (at boot0 + 0x38) and script.bin's
+# [dram_para] and [power_sply], which match word for word
+# (docs/devices/ga36.md, "The boot loader").
+#
+#   DRAM_ODT_EN       dram_odt_en = 1 (dram_sun8i_a33.c turns ODT on above
+#                     400 MHz only with it; the SinA33 leaves it off)
+#   AXP_DCDC1_VOLT    dcdc1_vol = 3300, the card's and the pins' 3.3 V
+#                     (U-Boot's sun8i default is 3000)
+#   AXP_DLDO3_VOLT    dldo3_vol = 3000, the DSI and panel supply
+#   AXP_ALDO1_VOLT    none in [power_sply], so off, as the running kernel
+#                     leaves it (no consumer in the GA36's tree); U-Boot's
+#                     sun8i default would turn it on at 3000
+#   (dcdc2 1100, dcdc3 1200, dcdc5 1500, aldo2 2500, aldo3 3000: U-Boot's
+#   own sun8i defaults already)
+#   AXP_DISABLE_BOOT_ON_POWERON  a charger plugged into a unit that is off
+#                     charges it and starts nothing, as the RG35XX SP's
+#   VIDEO_SUNXI, VIDEO  off: the SinA33's LCD settings are a parallel
+#                     panel's, and the GA36's is MIPI-DSI, which U-Boot does
+#                     not drive. Both: ARCH_SUNXI implies VIDEO, whose
+#                     simplefb hook board.c then calls with no sunxi video
+#                     to link it
+#   BOOTDELAY, EFI_LOADER  no console delay, no EFI, as the RG35XX SP's
+CONFIG_DRAM_ODT_EN=y
+CONFIG_AXP_DCDC1_VOLT=3300
+CONFIG_AXP_DLDO3_VOLT=3000
+CONFIG_AXP_ALDO1_VOLT=0
+CONFIG_AXP_DISABLE_BOOT_ON_POWERON=y
+CONFIG_VIDEO_SUNXI=n
+CONFIG_VIDEO=n
+CONFIG_BOOTDELAY=0
+CONFIG_EFI_LOADER=n
