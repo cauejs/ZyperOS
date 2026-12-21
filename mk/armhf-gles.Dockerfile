@@ -9,8 +9,9 @@
 #   (mk/flycast2021.Dockerfile). zlib1g-dev:armhf too, for flycast2021's
 #   zlib.h and the libz.so.1 it names, as its aarch64 image has zlib1g-dev;
 #   the GA36-MB's image has plastron's zlib.
-#   load: the Ubuntu the load check runs in, as linux/arm/v7, with libgles2,
-#   so a core that names libGLESv2.so.2 can dlopen there.
+#   load: the Ubuntu the load check runs in, as linux/arm/v7, with libgles2
+#   and libegl1, so a core that names libGLESv2.so.2 or libEGL.so.1
+#   (PPSSPP) can dlopen there.
 #
 #   docker build --platform linux/amd64 --target build -f mk/armhf-gles.Dockerfile -t zyperos-armhf-gles mk
 #   docker build --platform linux/arm/v7 --target load  -f mk/armhf-gles.Dockerfile -t zyperos-armhf-gles-load mk
@@ -29,5 +30,5 @@ RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.l
     && rm -rf /var/lib/apt/lists/*
 
 FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS load
-RUN apt-get update && apt-get install -y --no-install-recommends libgles2 \
+RUN apt-get update && apt-get install -y --no-install-recommends libgles2 libegl1 \
     && rm -rf /var/lib/apt/lists/*

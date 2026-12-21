@@ -121,7 +121,8 @@ finish() {
 # The checks every core here passes, in the image, on the stripped file
 # FILE under /src: a 32-bit ARM library, no unversioned undefined symbol
 # (one that cannot resolve at dlopen: with GLES=1, OpenGL ES's gl functions
-# from the libGLESv2 the core names aside), no desktop OpenGL, and no executable
+# from the libGLESv2 the core names aside, and with EGL=1 EGL's egl ones
+# from its libEGL), no desktop OpenGL, and no executable
 # stack. The card's glibc (2.42, plastron's) refuses at dlopen a library
 # whose GNU_STACK is RWE ("cannot enable executable stack as shared object
 # requires", glibc 2.41's change), while the load check's Ubuntu 24.04
@@ -130,7 +131,7 @@ finish() {
 CHECK='X=arm-linux-gnueabihf-
 [ "$(${X}readelf -h "$1" | sed -n "s/ *Machine: *//p")" = ARM ] \
   || { echo "!! $1 is not a 32-bit ARM library" >&2; exit 1; }
-GL=" gl[A-Z]"; [ "${GLES:-}" = 1 ] || GL="^$"
+GL=" gl[A-Z]"; [ "${EGL:-}" = 1 ] && GL=" e\\{0,1\\}gl[A-Z]"; [ "${GLES:-}" = 1 ] || GL="^$"
 [ "$(${X}nm -D -u "$1" | grep -v " w " | grep -v "@" | grep -vc "$GL")" = 0 ] \
   || { ${X}nm -D -u "$1" | grep -v " w " | grep -v "@" | grep -v "$GL" >&2;
        echo "!! undefined symbols in $1 - it will not dlopen" >&2; exit 1; }
@@ -455,6 +456,78 @@ ${X}readelf -d $so | grep -q "NEEDED.*libGLESv2" || { echo "!! $so does not name
 GLES=1 sh -ec "$CHECK" check $so
 '
 	LOAD_IMAGE=zyperos-armhf-gles-load finish flycast2021 "$tree/flycast_libretro.so" db7cd318bc21582bee4dcfbc8ab25ae0e6f2652f3bb18e0f3d0b233346e46bb9 603814c 1
+fi
+
+# The PSP's core, PPSSPP: mk/build-ppsspp.sh's source (its PIN, EPOCH,
+# SUBMODULES and DATA_SHA, read from it), its fifteen patches, which it
+# applies (the ARM64 speedups among them change files this build does not
+# compile), and its flags but the CPU's: USING_GLES2 (OpenGL ES 2 where the
+# context is 2, the GA36-MB's Lima), FBDEV without EGL, no Vulkan, the
+# static FFmpeg of PPSSPP's own submodule for linux/armv7. FORCED_CPU=armv7,
+# PPSSPP's 32-bit ARM, so its ARM JIT and NEON; -marm -mcpu=cortex-a7 in
+# place of -mcpu=cortex-a35 -mno-outline-atomics, ROCKNIX's -Ofast
+# -fno-tree-slp-vectorize kept. Cross-compiled with cmake's own cross
+# variables to Ubuntu's arm-linux-gnueabihf. --noexecstack for its .S files.
+# Its assets, the same as the aarch64 build's (DATA_SHA), go beside the
+# core as mk/payload.sh wants them.
+if want ppsspp; then
+	pp=$ROOT/mk/build-ppsspp.sh
+	pin=$(sed -n 's/^PIN=\([0-9a-f]*\).*/\1/p' "$pp")
+	epoch=$(sed -n 's/^EPOCH=\([0-9]*\).*/\1/p' "$pp")
+	data_sha=$(sed -n 's/^DATA_SHA=\([0-9a-f]*\).*/\1/p' "$pp")
+	subs=$(awk "/^SUBMODULES='/{f=1} f{print} f&&/'\$/{exit}" "$pp" | tr -d "'" | sed 's/^SUBMODULES=//')
+	src="$WORK/ppsspp"
+	[ -d "$src/.git" ] || git clone -q --no-checkout https://github.com/hrydgard/ppsspp.git "$src"
+	git -C "$src" cat-file -e "$pin^{commit}" 2>/dev/null || git -C "$src" fetch -q origin "$pin"
+	git -C "$src" -c advice.detachedHead=false checkout -q --force "$pin"
+	git -C "$src" clean -q -dffx
+	[ "$(git -C "$src" rev-parse HEAD)" = "$pin" ] || { echo "!! PPSSPP is not at $pin" >&2; exit 1; }
+	# shellcheck disable=SC2086
+	git -C "$src" submodule update -q --init --force --depth 1 --recursive -- $subs
+	git -C "$src" submodule foreach -q --recursive 'git clean -q -dffx; git checkout -q --force .'
+	for p in $(sed -n 's|^git -C "\$SRC" apply "\$ROOT/mk/patches/\(ppsspp-[a-z0-9-]*\.patch\)"$|\1|p' "$pp"); do
+		git -C "$src" apply "$ROOT/mk/patches/$p"
+	done
+	docker build --platform $XPLAT -q --target build -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles "$ROOT/mk" >/dev/null
+	docker build --platform linux/arm/v7 -q --target load -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles-load "$ROOT/mk" >/dev/null
+	docker run --rm --platform $XPLAT -v "$src:/src" -v "$ROOT/mk:/mk:ro" -e SOURCE_DATE_EPOCH="$epoch" \
+		-e CHECK="$CHECK" zyperos-armhf-gles bash -c '
+set -e
+X=arm-linux-gnueabihf-
+FLAGS="-Ofast -fno-tree-slp-vectorize -marm -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -Wa,--noexecstack"
+mkdir -p /tmp/b && cd /tmp/b
+cmake /src -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DFORCED_CPU=armv7 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+	-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv7l \
+	-DCMAKE_C_COMPILER=${X}gcc -DCMAKE_CXX_COMPILER=${X}g++ -DCMAKE_ASM_COMPILER=${X}gcc \
+	-DCMAKE_FIND_ROOT_PATH=/usr/arm-linux-gnueabihf -DCMAKE_LIBRARY_ARCHITECTURE=arm-linux-gnueabihf \
+	-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+	-DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" -DCMAKE_ASM_FLAGS="$FLAGS" \
+	-DUSING_GLES2=ON -DUSING_FBDEV=ON -DUSING_EGL=OFF \
+	-DVULKAN=OFF -DUSE_VULKAN_DISPLAY_KHR=OFF -DUSING_X11_VULKAN=OFF -DUSE_WAYLAND_WSI=OFF \
+	-DUSE_FFMPEG=ON -DUSE_SYSTEM_FFMPEG=OFF -DBUILD_SHARED_LIBS=OFF \
+	-DANDROID=OFF -DWIN32=OFF -DAPPLE=OFF -DUSING_QT_UI=OFF -DUNITTEST=OFF \
+	-DSIMULATOR=OFF -DHEADLESS=OFF -DUSE_DISCORD=OFF -DUSE_MINIUPNPC=OFF \
+	> cmake.log 2>&1 || { tail -30 cmake.log >&2; exit 1; }
+grep -q "Generating for ARMv7" cmake.log || { echo "!! PPSSPP did not take armv7" >&2; exit 1; }
+python3 /mk/ppsspp-copy-check.py /tmp/b || exit 1
+make -j"$(nproc)" ppsspp_libretro > make.log 2>&1 ||
+	{ grep -E -B2 -A6 "error:|Error [0-9]|undefined reference" make.log | head -60 >&2; exit 1; }
+so=$(find . -name ppsspp_libretro.so | head -1)
+${X}strip --strip-unneeded $so
+# eglGetCurrentDisplay and eglQueryString, as on aarch64, from libEGL
+${X}readelf -d $so | grep -q "NEEDED.*libEGL" || { echo "!! $so does not name libEGL" >&2; exit 1; }
+GLES=1 EGL=1 sh -ec "$CHECK" check $so
+cp $so /src/ppsspp_libretro.so
+'
+	got_data=$(cd "$src/assets" && find . -type f ! -name .git | LC_ALL=C sort |
+		while IFS= read -r f; do shasum -a 256 "$f"; done | shasum -a 256 | cut -d' ' -f1)
+	[ "$got_data" = "$data_sha" ] || { echo "!! ppsspp assets sha256 $got_data, expected $data_sha" >&2; exit 1; }
+	LOAD_IMAGE=zyperos-armhf-gles-load finish ppsspp "$src/ppsspp_libretro.so" 1a39371364397fa095df31f35790f3877892f2a994c0d7b7a033d5b4d588dc45 "$(echo "$pin" | cut -c1-7)" 1
+	rm -rf "$VENDOR/ppsspp"
+	mkdir -p "$VENDOR/ppsspp"
+	( cd "$src/assets" && find . -type f ! -name .git | LC_ALL=C sort |
+		while IFS= read -r f; do mkdir -p "$VENDOR/ppsspp/${f%/*}"; cp "$f" "$VENDOR/ppsspp/$f"; done )
+	echo "$pin" > "$VENDOR/ppsspp/.pin"
 fi
 
 # The Nintendo 64's default core, ParallelN64 with Glide64 on OpenGL ES 2,
