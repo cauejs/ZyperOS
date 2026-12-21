@@ -131,10 +131,21 @@ LIBRETRO = {
 # (World 931005)" and the line above both become "super street fighter ii the
 # new challengers". So a set is looked up there first and matched by its title,
 # which found all 76 (a --dry-run on 2026-11-03).
+#
+# The MAME shelf's sets are MAME 2003-Plus's, its core's, and libretro's MAME
+# collection files them under the core's own titles, so the same lookup
+# through libretro-database's MAME 2003-Plus dat: "mvsc.zip" is "Marvel Vs.
+# Capcom: Clash of Super Heroes (USA 980123)" there, whose cover is "Marvel
+# Vs. Capcom_ Clash of Super Heroes (USA 980123)". Without it a set found its
+# cover only when renamed to its title, and then the core would not start it
+# (it looks a game up by its set's name, 2026-12-21).
 SETNAMES = {
     "FBNeo - Arcade Games":
         "https://raw.githubusercontent.com/libretro/libretro-database/master/"
         "metadat/fbneo-split/FBNeo%20-%20Arcade%20Games.dat",
+    "MAME":
+        "https://raw.githubusercontent.com/libretro/libretro-database/master/"
+        "metadat/mame-nonmerged/MAME%202003-Plus.dat",
 }
 
 
