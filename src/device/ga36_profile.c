@@ -20,6 +20,9 @@
 #include "ga36_input.h"
 #include "ga36_gpio.h"
 
+/* Its core options (src/device/ga36_coreopts.c), linked in its build alone */
+extern const dev_default dev_coreopts_ga36[];
+
 /* The controls as the R36S prints them, in the same body: A, B, X, Y, the
  * d-pad, L1, L2, R1, R2, the two sticks (L3 and R3 when pressed), SELECT,
  * START, FN, a volume rocker and POWER. goodluckOS's tree names a GPIO for
@@ -97,6 +100,7 @@ const device_profile device_profile_ga36 = {
 	.gpu_shaders = false,
 	.gpu_frames = true,
 	.gpu_frames_gles2 = true,
+	.coreopts = dev_coreopts_ga36,
 	.speaker_mono = true,   /* one speaker, one amplifier (PH9) */
 	.fn_switch = false,
 	/* Two card slots (goodluckOS's TF-2 support, its tree's mmc1); the
