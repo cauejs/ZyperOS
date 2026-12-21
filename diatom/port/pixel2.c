@@ -568,6 +568,15 @@ static void gain_apply(void)
 	g_jack_was = jack_present();
 	gain_io(&v, 1);
 	ctl_io(USB_CTL, &usb, 1);
+#ifdef RK_JACK_SPEAKER_CTL
+	{
+		/* The speaker's pin switch follows the jack, as the launcher's
+		 * (ZyperOS's src/device/pixel2.c, apply_volume) */
+		long spk = !g_jack_was;
+
+		ctl_io(RK_JACK_SPEAKER_CTL, &spk, 1);
+	}
+#endif
 }
 
 /* A plug in or out seen here, for diatom_port_level_plugged. Atomic: this

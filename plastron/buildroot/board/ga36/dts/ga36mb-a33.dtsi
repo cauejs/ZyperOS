@@ -23,7 +23,9 @@
 		"Speaker", "Speaker",
 		"Headphone", "Headphone Jack";
 
-	simple-audio-card,pin-switches = "Speaker";	/* no jack detection */
+	/* The speaker is switched off while headphones are in, from user
+	 * space, by the jack the analog codec reports */
+	simple-audio-card,pin-switches = "Speaker";
 
 	simple-audio-card,routing =
         "Left DAC", "DACL",
@@ -38,6 +40,11 @@
 
 &dai {
 	status = "okay";
+};
+
+/* The A33's headset detector, the stock firmware's "audio_hmic_irq" */
+&codec_analog {
+	interrupts = <GIC_SPI 46 IRQ_TYPE_LEVEL_HIGH>;
 };
 
 // The base sun8i-a33.dtsi's opp table only goes up to 1.008ghz.

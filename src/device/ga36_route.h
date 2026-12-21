@@ -21,8 +21,9 @@
  * b0ced460: rootfs/board/my-device/rootfs-overlay/var/lib/alsa/asound.state,
  * restored by its S40alsa, and its audio-output.sh for the speaker pin):
  * both AIF1 slot 0 channels into the DAC, the DAC into both output mixers,
- * the headphone amplifier unmuted and fed from those mixers, the speaker pin
- * connected.
+ * the headphone amplifier unmuted and fed from those mixers. The speaker pin
+ * is not part of it: it follows the headphone jack, off with headphones in
+ * (RK_JACK_SPEAKER_CTL in src/device/ga36.c and diatom/port/ga36.c).
  *
  * And the two digital volumes in front of the DAC, "AIF1 DA0 Playback
  * Volume" (AIF1_VOL_CTRL3, 0x50) and "DAC Playback Volume" (DAC_VOL_CTRL,
@@ -48,7 +49,6 @@
 #define GA36_ROUTE_HP_SWITCH_CTL  "Headphone Playback Switch"
 #define GA36_ROUTE_HP_SWITCH_EN   1
 #define GA36_ROUTE_SPEAKER_CTL    "Speaker Switch"
-#define GA36_ROUTE_SPEAKER_EN     1
 /* An enumerated control: items "DAC" (0) and "Mixer" (1),
  * sun8i_codec_hp_src_enum_text */
 #define GA36_ROUTE_HP_SOURCE_CTL  "Headphone Source Playback Route"

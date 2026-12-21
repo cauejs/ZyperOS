@@ -59,6 +59,9 @@
 #ifndef RK_JACK
 #define RK_JACK          1
 #endif
+/* A speaker's on/off control that the jack drives from here, off while
+ * headphones are in, where the kernel switches no speaker by the jack
+ * itself (the GA36-MB's card's "Speaker Switch"). Undefined: none. */
 /* A charger input of the board's own beside the RK817's, its power supply's
  * online file (RK_DC_ONLINE), or none: the cable is in when either says so.
  * The R36S charges from a DC port its device tree watches on a GPIO of its
@@ -1395,6 +1398,12 @@ static void apply_volume(int v)
 	cur_vol = v;
 	ctl_write(GAIN_CTL, raw);
 	ctl_write(USB_CTL, px2_usb_raw(v));
+#ifdef RK_JACK_SPEAKER_CTL
+	/* A speaker the kernel leaves on with headphones in (its card's pin
+	 * switch, no jack pin on it) is switched here, on every route that
+	 * applies a level: a plug in or out comes through this line */
+	ctl_write(RK_JACK_SPEAKER_CTL, !hp);
+#endif
 }
 
 /* alsa-lib makes the USB control itself the first time something plays

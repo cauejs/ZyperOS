@@ -7,7 +7,10 @@
  * Two sticks (RK_STICKS 1), goodluckOS's driver's ABS_X/ABS_Y and
  * ABS_RX/ABS_RY, 0 to 255, with the launcher's dead middle.
  *
- * No headphone jack read (RK_JACK 0): goodluckOS's tree has no jack detect.
+ * Its headphone jack is the A33's headset detector (plastron's board/ga36
+ * kernel patch 0110), read as the Pixel 2's, and the card's "Speaker
+ * Switch" follows it (RK_JACK_SPEAKER_CTL), off with headphones in, as the
+ * launcher's (ZyperOS's src/device/ga36.c).
  *
  * No DDR ceiling (RK_DMC 0): no DMC devfreq on the A33.
  *
@@ -43,7 +46,7 @@
 #define RK_KEYS          GA36_KEYS
 #define RK_STICKS        1
 #define RK_STICK_DEAD    GA36_STICK_DEAD
-#define RK_JACK          0
+#define RK_JACK_SPEAKER_CTL GA36_ROUTE_SPEAKER_CTL
 #define RK_DMC           0
 
 /* The launcher's windows and controls (src/device/ga36_levels.h), here as
@@ -103,8 +106,6 @@ static void ga36_audio_route(void)
 	ctl_enum_write(GA36_ROUTE_HP_SOURCE_CTL, GA36_ROUTE_HP_SOURCE_MIXER);
 	v = GA36_ROUTE_HP_SWITCH_EN;
 	ctl_io(GA36_ROUTE_HP_SWITCH_CTL, &v, 1);
-	v = GA36_ROUTE_SPEAKER_EN;
-	ctl_io(GA36_ROUTE_SPEAKER_CTL, &v, 1);
 	v = GA36_ROUTE_VOL_0DB;
 	ctl_io(GA36_ROUTE_AIF1_VOL_CTL, &v, 1);
 	ctl_io(GA36_ROUTE_DAC_VOL_CTL, &v, 1);

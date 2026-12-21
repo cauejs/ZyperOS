@@ -1,0 +1,242 @@
+From: ZyperOS
+Subject: [PATCH] ASoC: sun8i-codec-analog: the A23/A33 headset detector
+
+The A33 detects a plug in its headphone jack with a detector in the PRCM,
+beside the analog codec's port: HMIC_CTRL at PRCM 0x1c8, HMIC_STS at
+0x1cc, its interrupt GIC SPI 46. Mainline has no driver for it. Its
+sun8i-codec carries the A64's detector, in the digital codec, which the A33
+does not have, so nothing on an A33 board says when headphones go in.
+
+This is new driver code, written after the stock firmware of the GA36-MB
+(Allwinner's 3.4.39 BSP kernel for the A33, whose "audio_hmic_irq" handler
+owns IRQ 78, SPI 46, and whose probe sets HMIC_CTRL's bits 16-20 and its
+threshold to 1, and the headset bias with its mode, analog 0x0b bits 7 and
+5). Measured on a GA36-MB (2026-12-21), the registers moved by hand from
+user space:
+
+- HMIC_STS bits 0-4 are the sampled level: 11 with the jack empty, 0 with
+  headphones in, at every plug and unplug of a 180 s run, with no other
+  change;
+- bit 19 is raised when the level rises above the threshold (headphones
+  out), bit 20 when it falls below (headphones in), once each; both are
+  write-one-to-clear;
+- HMIC_CTRL bit n, for n in 16-20, holds GIC ID 78 pending while HMIC_STS
+  bit n is set (read in the GIC's ISPENDR), so 19 and 20 are the plug's
+  two interrupts;
+- the level reads 0 until the bias comes up; with the jack empty the first
+  sample raises bit 19.
+
+The detector is used where the board's tree gives the analog codec an
+interrupt: its registers are the PRCM cell's second resource. It reports
+SND_JACK_HEADPHONE through get_jack_type and set_jack, so simple-card's
+aux jacks give it a jack and an input device with SW_HEADPHONE_INSERT. The
+stock driver's own handler also samples the level for a headset's keys;
+this takes only the plug.
+
+---
+diff --git a/drivers/mfd/sun6i-prcm.c b/drivers/mfd/sun6i-prcm.c
+--- a/drivers/mfd/sun6i-prcm.c
++++ b/drivers/mfd/sun6i-prcm.c
+@@ -13,6 +13,9 @@
+ 
+ #define SUN8I_CODEC_ANALOG_BASE	0x1c0
+ #define SUN8I_CODEC_ANALOG_SIZE	0x4
++/* the A23/A33 headset detector: HMIC_CTRL and HMIC_STS */
++#define SUN8I_CODEC_HMIC_BASE	0x1c8
++#define SUN8I_CODEC_HMIC_SIZE	0x8
+ 
+ struct prcm_data {
+ 	int nsubdevs;
+@@ -41,6 +44,7 @@
+ 
+ static const struct resource sun8i_codec_analog_res[] = {
+ 	DEFINE_RES_MEM(SUN8I_CODEC_ANALOG_BASE, SUN8I_CODEC_ANALOG_SIZE),
++	DEFINE_RES_MEM(SUN8I_CODEC_HMIC_BASE, SUN8I_CODEC_HMIC_SIZE),
+ };
+ 
+ static const struct mfd_cell sun6i_a31_prcm_subdevs[] = {
+diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-analog.c
+--- a/sound/soc/sunxi/sun8i-codec-analog.c
++++ b/sound/soc/sunxi/sun8i-codec-analog.c
+@@ -6,6 +6,7 @@
+  * Copyright 2016 Chen-Yu Tsai <wens@csie.org>
+  */
+ 
++#include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -13,6 +14,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+ 
++#include <sound/jack.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+ #include <sound/tlv.h>
+@@ -88,6 +90,37 @@
+ #define SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE	5
+ #define SUN8I_ADDA_MIC1G_MICBIAS_CTRL_MIC1AMPEN		3
+ #define SUN8I_ADDA_MIC1G_MICBIAS_CTRL_MIC1BOOST		0
++
++/*
++ * The A23/A33 headset detector, in the PRCM beside the analog port (its
++ * second resource, from drivers/mfd/sun6i-prcm.c). Allwinner's BSP driver
++ * for the A33 (its "audio_hmic_irq", GIC SPI 46) programs it; mainline's
++ * sun8i-codec has the A64's detector in the digital codec, which the A33
++ * does not have.
++ *
++ * HMIC_CTRL: the interrupt enables at bits 16-20, one for each pending bit
++ * of HMIC_STS at the same position; the threshold at bits 0-4. HMIC_STS:
++ * the sampled level at bits 0-4, the write-one-to-clear pending bits at
++ * 16-20 and 23. The sampler starts at 0, below the threshold, and raises
++ * bit 19 when the level rises above it, bit 20 when it falls back.
++ */
++#define SUN8I_HMIC_CTRL			0x0
++#define SUN8I_HMIC_CTRL_RISE_IRQ_EN		BIT(19)
++#define SUN8I_HMIC_CTRL_FALL_IRQ_EN		BIT(20)
++#define SUN8I_HMIC_CTRL_TH1			0
++#define SUN8I_HMIC_STS			0x4
++#define SUN8I_HMIC_STS_RISE			BIT(19)
++#define SUN8I_HMIC_STS_FALL			BIT(20)
++#define SUN8I_HMIC_STS_PENDING			(GENMASK(20, 16) | BIT(23))
++#define SUN8I_HMIC_STS_DATA			GENMASK(4, 0)
++/* The BSP's threshold. The headset line reads 11 with the jack empty and 0
++ * with headphones in (a GA36-MB, 2026-12-21). */
++#define SUN8I_HMIC_TH1				1
++
++struct sun8i_codec_analog {
++	void __iomem		*hmic;
++	struct snd_soc_jack	*jack;
++};
+ #define SUN8I_ADDA_LADCMIXSC		0x0c
+ #define SUN8I_ADDA_LADCMIXSC_MIC1		6
+ #define SUN8I_ADDA_LADCMIXSC_MIC2		5
+@@ -789,6 +822,72 @@
+ 	return 0;
+ }
+ 
++static void sun8i_codec_analog_jack_report(struct sun8i_codec_analog *scodec,
++					    u32 sts)
++{
++	int status = (sts & SUN8I_HMIC_STS_DATA) > SUN8I_HMIC_TH1 ?
++		     0 : SND_JACK_HEADPHONE;
++
++	snd_soc_jack_report(scodec->jack, status, SND_JACK_HEADPHONE);
++}
++
++static irqreturn_t sun8i_codec_analog_hmic_irq(int irq, void *dev_id)
++{
++	struct sun8i_codec_analog *scodec = dev_id;
++	u32 sts = readl(scodec->hmic + SUN8I_HMIC_STS);
++
++	if (!(sts & SUN8I_HMIC_STS_PENDING))
++		return IRQ_NONE;
++	writel(sts & SUN8I_HMIC_STS_PENDING, scodec->hmic + SUN8I_HMIC_STS);
++	if (scodec->jack && (sts & (SUN8I_HMIC_STS_RISE | SUN8I_HMIC_STS_FALL)))
++		sun8i_codec_analog_jack_report(scodec, sts);
++
++	return IRQ_HANDLED;
++}
++
++static int sun8i_codec_analog_get_jack_type(struct snd_soc_component *cmpnt)
++{
++	struct sun8i_codec_analog *scodec = snd_soc_component_get_drvdata(cmpnt);
++
++	return scodec->hmic ? SND_JACK_HEADPHONE : 0;
++}
++
++static int sun8i_codec_analog_set_jack(struct snd_soc_component *cmpnt,
++				       struct snd_soc_jack *jack, void *data)
++{
++	struct sun8i_codec_analog *scodec = snd_soc_component_get_drvdata(cmpnt);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(cmpnt);
++
++	if (!scodec->hmic)
++		return -ENOTSUPP;
++
++	if (!jack) {
++		writel(0, scodec->hmic + SUN8I_HMIC_CTRL);
++		scodec->jack = NULL;
++		snd_soc_dapm_disable_pin(dapm, "HBIAS");
++		return snd_soc_dapm_sync(dapm);
++	}
++
++	/*
++	 * The sampler is below the threshold until the bias comes up, which
++	 * is what headphones read: report that, and the rise the first sample
++	 * brings with the jack empty says otherwise.
++	 */
++	scodec->jack = jack;
++	writel(SUN8I_HMIC_STS_PENDING, scodec->hmic + SUN8I_HMIC_STS);
++	sun8i_codec_analog_jack_report(scodec, 0);
++	writel(SUN8I_HMIC_CTRL_RISE_IRQ_EN | SUN8I_HMIC_CTRL_FALL_IRQ_EN |
++	       SUN8I_HMIC_TH1 << SUN8I_HMIC_CTRL_TH1,
++	       scodec->hmic + SUN8I_HMIC_CTRL);
++
++	/* The headset bias, in the mode the BSP detects in */
++	snd_soc_component_update_bits(cmpnt, SUN8I_ADDA_MIC1G_MICBIAS_CTRL,
++				      BIT(SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE),
++				      BIT(SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE));
++	snd_soc_dapm_force_enable_pin(dapm, "HBIAS");
++	return snd_soc_dapm_sync(dapm);
++}
++
+ static const struct snd_soc_component_driver sun8i_codec_analog_cmpnt_drv = {
+ 	.controls		= sun8i_codec_common_controls,
+ 	.num_controls		= ARRAY_SIZE(sun8i_codec_common_controls),
+@@ -797,6 +896,8 @@
+ 	.dapm_routes		= sun8i_codec_common_routes,
+ 	.num_dapm_routes	= ARRAY_SIZE(sun8i_codec_common_routes),
+ 	.probe			= sun8i_codec_analog_cmpnt_probe,
++	.get_jack_type		= sun8i_codec_analog_get_jack_type,
++	.set_jack		= sun8i_codec_analog_set_jack,
+ };
+ 
+ static const struct of_device_id sun8i_codec_analog_of_match[] = {
+@@ -818,8 +919,10 @@
+ 
+ static int sun8i_codec_analog_probe(struct platform_device *pdev)
+ {
++	struct sun8i_codec_analog *scodec;
+ 	struct regmap *regmap;
+ 	void __iomem *base;
++	int irq, ret;
+ 
+ 	base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(base)) {
+@@ -831,6 +934,34 @@
+ 	if (IS_ERR(regmap)) {
+ 		dev_err(&pdev->dev, "Failed to create regmap\n");
+ 		return PTR_ERR(regmap);
++	}
++
++	scodec = devm_kzalloc(&pdev->dev, sizeof(*scodec), GFP_KERNEL);
++	if (!scodec)
++		return -ENOMEM;
++	platform_set_drvdata(pdev, scodec);
++
++	/* The headset detector, where the board's tree gives its interrupt */
++	irq = platform_get_irq_optional(pdev, 0);
++	if (irq == -EPROBE_DEFER)
++		return irq;
++	if (irq > 0) {
++		scodec->hmic = devm_platform_ioremap_resource(pdev, 1);
++		if (IS_ERR(scodec->hmic)) {
++			dev_err(&pdev->dev, "Failed to map the headset detector\n");
++			return PTR_ERR(scodec->hmic);
++		}
++		writel(0, scodec->hmic + SUN8I_HMIC_CTRL);
++		writel(SUN8I_HMIC_STS_PENDING, scodec->hmic + SUN8I_HMIC_STS);
++		ret = devm_request_threaded_irq(&pdev->dev, irq, NULL,
++						sun8i_codec_analog_hmic_irq,
++						IRQF_ONESHOT, "sun8i-hmic",
++						scodec);
++		if (ret) {
++			dev_err(&pdev->dev, "Failed to request the headset detector's interrupt: %d\n",
++				ret);
++			return ret;
++		}
+ 	}
+ 
+ 	return devm_snd_soc_register_component(&pdev->dev,
