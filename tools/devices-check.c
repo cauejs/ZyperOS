@@ -520,11 +520,12 @@ static void ga36(void)
 	   "until its cutoff is measured, one slot read");
 	ck(menu && !strcmp(menu->label, "FN") && menu->cap == DEV_CAP_ROUND,
 	   "ga36: MENU is FN on a round key, as on the R36S");
-	ck(dev_button_of_code(&p->input, EVC_BTN_SOUTH) == IN_ACCEPT &&
-	   dev_button_of_code(&p->input, EVC_BTN_EAST) == IN_BACK &&
+	ck(dev_button_of_code(&p->input, EVC_BTN_EAST) == IN_ACCEPT &&
+	   dev_button_of_code(&p->input, EVC_BTN_SOUTH) == IN_BACK &&
 	   dev_button_of_code(&p->input, EVC_BTN_NORTH) == IN_X &&
 	   dev_button_of_code(&p->input, EVC_BTN_WEST) == IN_Y,
-	   "ga36: A on BTN_SOUTH, B on BTN_EAST, X on BTN_NORTH and Y on BTN_WEST (the driver's BTN_A..BTN_Y)");
+	   "ga36: the A cap on BTN_EAST and B on BTN_SOUTH, X on BTN_NORTH and Y on BTN_WEST "
+	   "(the caps as a Super Nintendo's, the tree's btn-a..btn-y by position)");
 	ck(dev_button_of_code(&p->input, EVC_BTN_MODE) == IN_MENU &&
 	   dev_button_of_code(&p->input, EVC_BTN_THUMBL) == IN_L3 &&
 	   dev_button_of_code(&p->input, EVC_BTN_THUMBR) == IN_R3 &&
