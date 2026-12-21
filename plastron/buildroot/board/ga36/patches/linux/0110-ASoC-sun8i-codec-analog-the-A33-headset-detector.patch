@@ -33,6 +33,13 @@ aux jacks give it a jack and an input device with SW_HEADPHONE_INSERT. The
 stock driver's own handler also samples the level for a headset's keys;
 this takes only the plug.
 
+set_jack only stores the jack and writes the detector's registers, as
+ts3a227e's (the one upstream codec simple-card's aux jacks serve) does:
+simple-card calls it from the card's probe, before snd_soc_bind_card
+probes the components, when the component's DAPM has no card yet and
+HBIAS is not created. The component's probe turns the bias on, once
+HBIAS exists.
+
 ---
 diff --git a/drivers/mfd/sun6i-prcm.c b/drivers/mfd/sun6i-prcm.c
 --- a/drivers/mfd/sun6i-prcm.c
@@ -112,10 +119,46 @@ diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-
  #define SUN8I_ADDA_LADCMIXSC		0x0c
  #define SUN8I_ADDA_LADCMIXSC_MIC1		6
  #define SUN8I_ADDA_LADCMIXSC_MIC2		5
-@@ -789,6 +822,72 @@
- 	return 0;
- }
+@@ -735,6 +768,7 @@
+ static int sun8i_codec_analog_cmpnt_probe(struct snd_soc_component *cmpnt)
+ {
+ 	struct device *dev = cmpnt->dev;
++	struct sun8i_codec_analog *scodec = snd_soc_component_get_drvdata(cmpnt);
+ 	const struct sun8i_codec_analog_quirks *quirks;
+ 	int ret;
  
+@@ -760,6 +794,22 @@
+ 		ret = sun8i_codec_add_hmic(cmpnt);
+ 		if (ret)
+ 			return ret;
++
++		/*
++		 * The headset detector samples only with the headset bias on,
++		 * in the mode the BSP detects in. Here, once HBIAS exists: the
++		 * card hands the detector its jack (set_jack) from its own
++		 * probe, before it probes its components.
++		 */
++		if (scodec->hmic) {
++			snd_soc_component_update_bits(cmpnt, SUN8I_ADDA_MIC1G_MICBIAS_CTRL,
++						      BIT(SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE),
++						      BIT(SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE));
++			ret = snd_soc_dapm_force_enable_pin(snd_soc_component_to_dapm(cmpnt),
++							    "HBIAS");
++			if (ret)
++				return ret;
++		}
+ 	}
+ 
+ 	if (quirks->has_linein) {
+@@ -784,8 +834,72 @@
+ 		ret = sun8i_codec_add_mic2(cmpnt);
+ 		if (ret)
+ 			return ret;
++	}
++
++	return 0;
++}
++
 +static void sun8i_codec_analog_jack_report(struct sun8i_codec_analog *scodec,
 +					    u32 sts)
 +{
@@ -150,18 +193,22 @@ diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-
 +				       struct snd_soc_jack *jack, void *data)
 +{
 +	struct sun8i_codec_analog *scodec = snd_soc_component_get_drvdata(cmpnt);
-+	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(cmpnt);
 +
 +	if (!scodec->hmic)
 +		return -ENOTSUPP;
 +
++	/*
++	 * Registers only, as ts3a227e's: simple-card calls this from the
++	 * card's probe, before the component's, when the component's DAPM
++	 * has no card and HBIAS is not there yet (the component's probe turns
++	 * the bias on).
++	 */
 +	if (!jack) {
 +		writel(0, scodec->hmic + SUN8I_HMIC_CTRL);
 +		scodec->jack = NULL;
-+		snd_soc_dapm_disable_pin(dapm, "HBIAS");
-+		return snd_soc_dapm_sync(dapm);
-+	}
-+
++		return 0;
+ 	}
+ 
 +	/*
 +	 * The sampler is below the threshold until the bias comes up, which
 +	 * is what headphones read: report that, and the rise the first sample
@@ -173,19 +220,10 @@ diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-
 +	writel(SUN8I_HMIC_CTRL_RISE_IRQ_EN | SUN8I_HMIC_CTRL_FALL_IRQ_EN |
 +	       SUN8I_HMIC_TH1 << SUN8I_HMIC_CTRL_TH1,
 +	       scodec->hmic + SUN8I_HMIC_CTRL);
-+
-+	/* The headset bias, in the mode the BSP detects in */
-+	snd_soc_component_update_bits(cmpnt, SUN8I_ADDA_MIC1G_MICBIAS_CTRL,
-+				      BIT(SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE),
-+				      BIT(SUN8I_ADDA_MIC1G_MICBIAS_CTRL_HMICBIAS_MODE));
-+	snd_soc_dapm_force_enable_pin(dapm, "HBIAS");
-+	return snd_soc_dapm_sync(dapm);
-+}
-+
- static const struct snd_soc_component_driver sun8i_codec_analog_cmpnt_drv = {
- 	.controls		= sun8i_codec_common_controls,
- 	.num_controls		= ARRAY_SIZE(sun8i_codec_common_controls),
-@@ -797,6 +896,8 @@
+ 	return 0;
+ }
+ 
+@@ -797,6 +911,8 @@
  	.dapm_routes		= sun8i_codec_common_routes,
  	.num_dapm_routes	= ARRAY_SIZE(sun8i_codec_common_routes),
  	.probe			= sun8i_codec_analog_cmpnt_probe,
@@ -194,7 +232,7 @@ diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-
  };
  
  static const struct of_device_id sun8i_codec_analog_of_match[] = {
-@@ -818,8 +919,10 @@
+@@ -818,8 +934,10 @@
  
  static int sun8i_codec_analog_probe(struct platform_device *pdev)
  {
@@ -205,12 +243,10 @@ diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-
  
  	base = devm_platform_ioremap_resource(pdev, 0);
  	if (IS_ERR(base)) {
-@@ -831,6 +934,34 @@
- 	if (IS_ERR(regmap)) {
- 		dev_err(&pdev->dev, "Failed to create regmap\n");
+@@ -833,6 +951,34 @@
  		return PTR_ERR(regmap);
-+	}
-+
+ 	}
+ 
 +	scodec = devm_kzalloc(&pdev->dev, sizeof(*scodec), GFP_KERNEL);
 +	if (!scodec)
 +		return -ENOMEM;
@@ -237,6 +273,8 @@ diff --git a/sound/soc/sunxi/sun8i-codec-analog.c b/sound/soc/sunxi/sun8i-codec-
 +				ret);
 +			return ret;
 +		}
- 	}
- 
++	}
++
  	return devm_snd_soc_register_component(&pdev->dev,
+ 					       &sun8i_codec_analog_cmpnt_drv,
+ 					       NULL, 0);
