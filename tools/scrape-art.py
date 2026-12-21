@@ -32,7 +32,9 @@ import argparse
 import concurrent.futures
 import os
 import re
+import json
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,6 +42,19 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "https://thumbnails.libretro.com"
 UA = "ZyperOS/1.0 (+box art fetch)"
+# libretro's covers' GitHub mirror, one repository a collection, named for it
+# with its spaces as underscores: the raw files, and the API's tree of
+# Named_Boxarts for the index. Asked when libretro's own host refuses, as
+# src/artscrape.c asks it: on 2026-11-24 the host answered 404 for every file
+# and every listing while the mirror had them, and on 2026-12-21 it did
+# again, its root an empty "Index of /", and this tool, which knew no mirror,
+# said INDEX FAILED for every system. Once the host has refused and the
+# mirror has served, the rest of the run asks the mirror alone; once the
+# host has served a cover, a refusal is that cover's, not the host's.
+MIRROR_RAW = "https://raw.githubusercontent.com/libretro-thumbnails"
+MIRROR_API = "https://api.github.com/repos/libretro-thumbnails"
+_lr = {"good": False, "dead": False}
+_lr_lock = threading.Lock()
 
 # systems.cfg is the authority on which systems exist; this maps its folder
 # names onto libretro's, which is a fact about someone else's server and has
@@ -182,19 +197,46 @@ def get(url, timeout=60):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+def mirror_repo(remote):
+    """A collection's repository on the mirror, encoded for a path"""
+    return urllib.parse.quote(remote.replace(" ", "_"))
+
+
+def index_mirror(remote):
+    """The mirror's names for one collection: each .png in the tree of
+    master:Named_Boxarts, one request, as the device asks it. A link (mode
+    120000) is left out: its raw file is the name of another cover, whose own
+    entry is there."""
+    url = f"{MIRROR_API}/{mirror_repo(remote)}/git/trees/master:Named_Boxarts"
+    tree = json.load(get(url))
+    if tree.get("truncated"):
+        # Matched against a fraction of the catalog, the rest would be
+        # reported as games libretro does not have
+        raise ValueError("the mirror's tree came back truncated")
+    return [e["path"][:-4] for e in tree.get("tree", [])
+            if e.get("path", "").endswith(".png") and e.get("mode") != "120000"]
+
+
 def index(remote):
-    """Every box art filename libretro has for one system."""
-    url = f"{BASE}/{urllib.parse.quote(remote)}/Named_Boxarts/"
-    html = get(url).read().decode("utf-8", "replace")
-    return [urllib.parse.unquote(m)[:-4]
-            for m in re.findall(r'href="([^"]+\.png)"', html)]
+    """Every box art filename libretro has for one system: its host's
+    listing, or the mirror's tree when the host refuses it (an HTTP error,
+    not the network). A refusal says its covers are refused too, so the rest
+    of the run asks the mirror."""
+    if not _lr["dead"]:
+        url = f"{BASE}/{urllib.parse.quote(remote)}/Named_Boxarts/"
+        try:
+            html = get(url).read().decode("utf-8", "replace")
+            return [urllib.parse.unquote(m)[:-4]
+                    for m in re.findall(r'href="([^"]+\.png)"', html)]
+        except urllib.error.HTTPError:
+            with _lr_lock:
+                _lr["dead"] = not _lr["good"]
+    return index_mirror(remote)
 
 
-def fetch(remote, name, dest):
-    """Download one image, written through a temp file so an interrupted run
-    never leaves a half-written PNG that later looks like cached art."""
-    url = f"{BASE}/{urllib.parse.quote(remote)}/Named_Boxarts/{urllib.parse.quote(name + '.png')}"
-    data = get(url).read()
+def write_png(data, dest):
+    """Written through a temp file so an interrupted run never leaves a
+    half-written PNG that later looks like cached art."""
     if not data.startswith(b"\x89PNG"):
         raise ValueError("not a PNG")
     tmp = dest + ".part"
@@ -202,6 +244,42 @@ def fetch(remote, name, dest):
         f.write(data)
     os.replace(tmp, dest)
     return len(data)
+
+
+def fetch_mirror(remote, name, dest, follow=True):
+    """One cover from the mirror. A link there answers with its text, the
+    name of the cover it points at: followed once."""
+    url = f"{MIRROR_RAW}/{mirror_repo(remote)}/master/Named_Boxarts/{urllib.parse.quote(name + '.png')}"
+    data = get(url).read()
+    if not data.startswith(b"\x89PNG") and follow:
+        target = data.decode("utf-8", "replace").split("\n")[0].strip()
+        if target.endswith(".png") and "/" not in target and len(target) > 4:
+            return fetch_mirror(remote, target[:-4], dest, follow=False)
+    n = write_png(data, dest)
+    with _lr_lock:
+        if not _lr["dead"] and not _lr["good"]:
+            _lr["dead"] = True
+            print("  libretro's own host refused a cover its GitHub mirror has: "
+                  "the mirror for the rest of the run")
+    return n
+
+
+def fetch(remote, name, dest):
+    """Download one image: from libretro's host, or from the mirror when the
+    host refuses it before it has served a cover this run."""
+    if _lr["dead"]:
+        return fetch_mirror(remote, name, dest)
+    url = f"{BASE}/{urllib.parse.quote(remote)}/Named_Boxarts/{urllib.parse.quote(name + '.png')}"
+    try:
+        data = get(url).read()
+    except urllib.error.HTTPError:
+        if _lr["good"]:
+            raise
+        return fetch_mirror(remote, name, dest)
+    n = write_png(data, dest)
+    with _lr_lock:
+        _lr["good"] = True
+    return n
 
 
 def main():
@@ -262,7 +340,7 @@ def main():
         for remote in remotes:
             try:
                 listing = index(remote)
-            except (urllib.error.URLError, OSError) as e:
+            except (urllib.error.URLError, OSError, ValueError) as e:
                 # Distinguished on purpose: a TLS or network failure is not
                 # "this game has no art", and reporting it as one is how a
                 # certificate change gets mistaken for a missing game.
