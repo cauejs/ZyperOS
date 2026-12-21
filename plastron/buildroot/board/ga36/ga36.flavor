@@ -1,7 +1,7 @@
 # FLAVOR=ga36 (make ga36): ZyperOS on the GA36-MB, an "R36" clone on
 # Allwinner's A33 (ZyperOS's docs/devices/ga36.md): its own 32-bit system,
-# kernel (7.2.9) and device trees, booted by the stock card's boot loader
-# (board/ga36/genimage.cfg). No ports' part yet (zyperos/ports.config): the
+# kernel (7.2.9) and device trees, booted by its own U-Boot (make
+# ga36-bootloader, board/ga36/genimage.cfg). No ports' part yet (zyperos/ports.config): the
 # card script runs no port (sd/ga36/device.sh). In testing, not released.
 # scripts/flavor.sh says what each line is.
 DEVICE=ga36
