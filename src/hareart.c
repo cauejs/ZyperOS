@@ -87,6 +87,21 @@ char *hareart_wanted(size_t *len, char *why, size_t wn)
 static char *g_names;
 static char  g_names_folder[256];
 
+/* An arcade shelf's set dat from the last hareart_sets, kept for the matching
+ * that follows on the same shelf: a set ("mvsc") is looked for by its title,
+ * as tools/scrape-art.py looks it up. Replaced by the next. */
+static char *g_sets;
+static char  g_sets_folder[256];
+
+/* What a game is looked for by: its set's title on an arcade shelf the page
+ * sent a set dat for, else its own name. */
+static const char *look(const char *folder, const char *stem, char *buf, size_t n)
+{
+	if (g_sets && !strcmp(g_sets_folder, folder) && art_set_title(g_sets, stem, buf, n))
+		return buf;
+	return stem;
+}
+
 typedef struct {
 	hj         *o;
 	const char *folder, *names, *dat;
@@ -115,9 +130,10 @@ static void add_match(matching *m, const char *stem, const char *name)
 static void match_one(const char *stem, void *ctx)
 {
 	matching *m = ctx;
-	char name[512];
+	char name[512], title[512];
+	const char *want = look(m->folder, stem, title, sizeof title);
 
-	if (art_match_list(stem, m->names, name, sizeof name)) add_match(m, stem, name);
+	if (art_match_list(want, m->names, name, sizeof name)) add_match(m, stem, name);
 	else m->left++;
 }
 
@@ -127,7 +143,8 @@ static void match_one(const char *stem, void *ctx)
 static void crc_one(const char *stem, void *ctx)
 {
 	matching *m = ctx;
-	char dname[512], name[512];
+	char dname[512], name[512], title[512];
+	const char *want = look(m->folder, stem, title, sizeof title);
 	uint32_t crc;
 
 	if (art_rom_crc(m->dir, stem, m->sc->exts, &crc) &&
@@ -135,10 +152,10 @@ static void crc_one(const char *stem, void *ctx)
 	    art_match_list(dname, m->names, name, sizeof name)) {
 		fprintf(stderr, "art: %s is %s by checksum, cover %s\n", stem, dname, name);
 		add_match(m, stem, name);
-	} else if (art_match_loose(stem, m->names, name, sizeof name)) {
+	} else if (art_match_loose(want, m->names, name, sizeof name)) {
 		fprintf(stderr, "art: %s loosely, cover %s\n", stem, name);
 		add_match(m, stem, name);
-	} else if (art_match_subtitle(stem, m->names, name, sizeof name)) {
+	} else if (art_match_subtitle(want, m->names, name, sizeof name)) {
 		fprintf(stderr, "art: %s by its title alone, cover %s\n", stem, name);
 		add_match(m, stem, name);
 	} else {
@@ -204,6 +221,31 @@ char *hareart_match(const char *folder, const char *names, size_t *len,
 	g_names = strdup(names);
 	snprintf(g_names_folder, sizeof g_names_folder, "%s", folder);
 	return run(&m, match_one, len, why, wn);
+}
+
+/* By set: each missing set's title from an arcade core's dat, the name
+ * libretro files its cover under. No listing needed; the page asks for it
+ * directly, and what is not there goes on to the listing, matched by title. */
+static void set_one(const char *stem, void *ctx)
+{
+	matching *m = ctx;
+	char title[512];
+
+	if (art_set_title(m->dat, stem, title, sizeof title)) add_match(m, stem, title);
+	else m->left++;
+}
+
+char *hareart_sets(const char *folder, const char *dat, size_t *len,
+                   char *why, size_t wn)
+{
+	hj o = { 0 };
+	matching m = { .o = &o, .folder = folder, .dat = dat };
+
+	if (!find_shelf(&m, why, wn)) return NULL;
+	free(g_sets);
+	g_sets = strdup(dat);
+	snprintf(g_sets_folder, sizeof g_sets_folder, "%s", folder);
+	return run(&m, set_one, len, why, wn);
 }
 
 char *hareart_nointro(const char *folder, const char *dat, size_t *len,

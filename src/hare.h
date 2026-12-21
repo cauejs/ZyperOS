@@ -91,13 +91,17 @@ void hare_set_after_rename(void (*fn)(const char *from, const char *to, bool tid
  *           list: what matching by name left, matched by checksum
  *   nointro POST /api/art/nointro?s=<folder>, the same list: each missing
  *           zip's No-Intro name by checksum, for the page to ask for directly
+ *   sets    POST /api/art/sets?s=<folder>, an arcade core's dat from
+ *           libretro-database: each missing set's title, for the page to ask
+ *           for directly, and kept for the shelf's match and crc after it
  *
  * Each returns malloc'd text the server frees, or NULL with the reason in
  * `why`. Unset, the routes answer 404 and the page hides its button. */
 typedef char *(*hare_art_fn)(const char *folder, const char *body,
                              size_t *len, char *why, size_t wn);
 void hare_set_art(char *(*wanted)(size_t *len, char *why, size_t wn),
-                  hare_art_fn match, hare_art_fn crc, hare_art_fn nointro);
+                  hare_art_fn match, hare_art_fn crc, hare_art_fn nointro,
+                  hare_art_fn sets);
 
 /* Album covers the same way, from MusicBrainz and the Cover Art Archive:
  *

@@ -1915,10 +1915,11 @@ static bool xs_open(app *a, int way)
 	t_art = plat_now_ms();
 	/* the phone's browser has the phone's internet, as a computer's has */
 	if (cable || phone) {
-		hare_set_art(hareart_wanted, hareart_match, hareart_crc, hareart_nointro);
+		hare_set_art(hareart_wanted, hareart_match, hareart_crc, hareart_nointro,
+		             hareart_sets);
 		hare_set_albums(albums_wanted, album_pick);
 	} else {
-		hare_set_art(NULL, NULL, NULL, NULL);
+		hare_set_art(NULL, NULL, NULL, NULL, NULL);
 		hare_set_albums(NULL, NULL);
 	}
 	hare_set_after_write(xfer_after_write);

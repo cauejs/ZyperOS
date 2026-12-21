@@ -191,6 +191,42 @@ static void check_subtitle(void)
 	SUBTITLE("Baseball Stars - Pro Edition (World)", NGP, NULL);
 }
 
+/* An arcade set's title from its core's dat (art_set_title), the web page's
+ * set pass. The blocks are shaped as libretro-database's FBNeo and MAME
+ * 2003-Plus dats write them: the title is the block's `name`, the set is the
+ * zip its `rom` line names. A set's name inside another's ("mslug" in
+ * "mslugx") is not it. */
+#define SET(dat, set, want)                                                   \
+	do {                                                                      \
+		char got_[512];                                                       \
+		bool ok_ = art_set_title((dat), (set), got_, sizeof got_);            \
+		if ((want) ? !ok_ || strcmp(got_, (want)) : ok_) {                    \
+			fprintf(stderr, "  FAIL: set %s gave %s, wanted %s\n", (set),    \
+			        ok_ ? got_ : "(none)", (want) ? (want) : "(none)");      \
+			failures++;                                                       \
+		}                                                                     \
+	} while (0)
+
+static void check_sets(void)
+{
+	static const char *DAT =
+		"clrmamepro (\n\tname \"MAME 2003-Plus\"\n)\n\n"
+		"game (\n\tname \"Metal Slug X - Super Vehicle-001\"\n"
+		"\trom ( name mslugx.zip size 1 crc 00000001 )\n)\n\n"
+		"game (\n\tname \"Metal Slug - Super Vehicle-001\"\n\tyear \"1996\"\n"
+		"\trom ( name mslug.zip size 2 crc 00000002 )\n)\n\n"
+		"game (\n\tname \"Marvel Vs. Capcom: Clash of Super Heroes (USA 980123)\"\n"
+		"\trom ( name mvsc.zip size 3 crc 00000003 )\n)\n";
+
+	fprintf(stderr, "  arcade sets by title:\n");
+	SET(DAT, "mvsc", "Marvel Vs. Capcom: Clash of Super Heroes (USA 980123)");
+	SET(DAT, "mslug", "Metal Slug - Super Vehicle-001");
+	SET(DAT, "mslugx", "Metal Slug X - Super Vehicle-001");
+	SET(DAT, "slug", NULL);
+	SET(DAT, "kof98", NULL);
+	SET(NULL, "mvsc", NULL);
+}
+
 /* Which files are games, by systems.cfg's extension list. Box Art asks the
  * shelf's own rule (lib_ext_allowed), so a list the shelf reads it reads the
  * same: until 2026-11-06 it split on commas alone and took the file's
@@ -328,6 +364,7 @@ int main(int argc, char **argv)
 		check_scoring();
 		check_loose();
 		check_subtitle();
+		check_sets();
 		check_exts();
 		if (failures) {
 			fprintf(stderr, "\n  %d scoring check(s) failed\n", failures);

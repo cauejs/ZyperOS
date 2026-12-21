@@ -78,7 +78,7 @@ static bool   (*g_pack_logs)(char *path, size_t pn, char *name, size_t nn);
 static void   (*g_before_delete)(const char *abs);
 static void   (*g_after_rename)(const char *from, const char *to, bool tidied);
 static char  *(*g_art_wanted)(size_t *len, char *why, size_t wn);
-static hare_art_fn g_art_match, g_art_crc, g_art_nointro;
+static hare_art_fn g_art_match, g_art_crc, g_art_nointro, g_art_sets;
 static void   (*g_after_write)(const char *abs);
 static char  *(*g_albums_wanted)(size_t *len, char *why, size_t wn);
 static char  *(*g_albums_pick)(int id, const char *json, size_t n,
@@ -670,12 +670,14 @@ static int tidy_plan(const char *abs, const xfer_root *rt, tidy_item *it, int ma
 }
 
 void hare_set_art(char *(*wanted)(size_t *len, char *why, size_t wn),
-                  hare_art_fn match, hare_art_fn crc, hare_art_fn nointro)
+                  hare_art_fn match, hare_art_fn crc, hare_art_fn nointro,
+                  hare_art_fn sets)
 {
 	g_art_wanted = wanted;
 	g_art_match = match;
 	g_art_crc = crc;
 	g_art_nointro = nointro;
+	g_art_sets = sets;
 }
 
 void hare_set_sgdb(hare_sgdb_fn fn)
@@ -2629,9 +2631,11 @@ static void on_request(httpd_req *r, bool done, void *ctx)
 	/* The same body either way: a collection's names to match by, or its
 	 * No-Intro list to match what they left by checksum. */
 	if ((!strcmp(path, "/api/art/match") || !strcmp(path, "/api/art/crc") ||
-	     !strcmp(path, "/api/art/nointro")) && !strcmp(m, "POST")) {
+	     !strcmp(path, "/api/art/nointro") || !strcmp(path, "/api/art/sets")) &&
+	    !strcmp(m, "POST")) {
 		hare_art_fn fn = !strcmp(path, "/api/art/crc") ? g_art_crc
-		               : !strcmp(path, "/api/art/nointro") ? g_art_nointro : g_art_match;
+		               : !strcmp(path, "/api/art/nointro") ? g_art_nointro
+		               : !strcmp(path, "/api/art/sets") ? g_art_sets : g_art_match;
 		char raw[XFER_PATH_MAX], folder[XFER_PATH_MAX], why[128] = "";
 		size_t len = 0;
 		char *body, *json;

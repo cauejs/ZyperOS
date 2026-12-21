@@ -127,9 +127,10 @@ static const struct { const char *folder, *remote, *remote2; } MAP[] = {
 	/* Mapped, and this name match finds next to nothing there: a set is
 	 * "ssf2" and its art is filed under "Super Street Fighter II - the new
 	 * challengers (...)". tools/scrape-art.py looks each set's title up in
-	 * libretro-database's FinalBurn Neo dat first; this port does not, so an
-	 * arcade shelf's covers come from the host tool, ScreenScraper, or by
-	 * hand, and the misses here are reported like any other. */
+	 * libretro-database's FinalBurn Neo dat first, and so does the web page's
+	 * Box art over the cable (res/web/app.js, art_set_title); a run here does
+	 * not, so on the device an arcade shelf's covers come from ScreenScraper,
+	 * and the misses here are reported like any other. */
 	{ "Arcade",               "FBNeo - Arcade Games", NULL },
 	/* Neo Geo sets are named as Arcade's are ("mslug"), so the second
 	 * collection, FBNeo's, is where this port finds the few it can: libretro's
@@ -1617,6 +1618,34 @@ bool art_dat_name(const char *dat, uint32_t crc, char *out, size_t outn)
 	if (!(p = strstr(game, "name \"")) || p > hit) return false;
 	p += 6;
 	if (!(q = strchr(p, '"')) || q > hit || (size_t)(q - p) >= outn) return false;
+	memcpy(out, p, (size_t)(q - p));
+	out[q - p] = '\0';
+	return true;
+}
+
+/* An arcade set's title from libretro-database's dat for its core (FBNeo's,
+ * MAME 2003-Plus's): the block whose `rom ( name <set>.zip ` line names the
+ * zip, and that block's `name "..."`, as tools/scrape-art.py's set_titles
+ * reads it. libretro files an arcade collection's art under these titles, so
+ * "mvsc" finds its cover as "Marvel Vs. Capcom: Clash of Super Heroes (USA
+ * 980123)". */
+bool art_set_title(const char *dat, const char *set, char *out, size_t outn)
+{
+	char needle[300];
+	const char *hit, *game, *p, *q;
+
+	if (!dat || !set || !*set ||
+	    snprintf(needle, sizeof needle, "rom ( name %s.zip ", set) >= (int)sizeof needle)
+		return false;
+	for (hit = strstr(dat, needle); hit; hit = strstr(hit + 1, needle))
+		if (hit > dat && (hit[-1] == '\t' || hit[-1] == ' ')) break;
+	if (!hit) return false;
+	for (game = hit; game > dat; game--)
+		if (game[-1] == '\n' && !strncmp(game, "game (", 6)) break;
+	if (strncmp(game, "game (", 6) != 0) return false;
+	if (!(p = strstr(game, "name \"")) || p > hit) return false;
+	p += 6;
+	if (!(q = strchr(p, '"')) || q > hit || q == p || (size_t)(q - p) >= outn) return false;
 	memcpy(out, p, (size_t)(q - p));
 	out[q - p] = '\0';
 	return true;

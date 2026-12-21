@@ -2530,6 +2530,16 @@ const GH_RAW = 'https://raw.githubusercontent.com/libretro-thumbnails/';
 /* libretro's No-Intro lists, for the checksum pass, as the device's own Box
  * Art fetches them. */
 const DAT = 'https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/';
+/* An arcade collection's sets ("mvsc", "mslug") are files libretro names by
+ * title, so a set is looked up in libretro-database's dat for its core first,
+ * as tools/scrape-art.py does: FBNeo's for Arcade and Neo Geo, MAME
+ * 2003-Plus's for MAME. These collections have no No-Intro list, so before
+ * this a set found its cover only when renamed, and then its core would not
+ * start it (2026-12-21). */
+const SETDAT = {
+	'FBNeo - Arcade Games': 'https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/fbneo-split/FBNeo%20-%20Arcade%20Games.dat',
+	'MAME': 'https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/mame-nonmerged/MAME%202003-Plus.dat',
+};
 let artBusy = false;
 
 /* libretro's repos are its collections' names with underscores for spaces:
@@ -2629,10 +2639,12 @@ const libretroName = (name) => name.replace(/[&*\/:`<>?\\|]/g, '_');
  *
  *   1. the game's own name, asked for directly - a file named the No-Intro way
  *      already is the cover's name
- *   2. its checksum's No-Intro name, from the console's No-Intro list, asked
+ *   2. on an arcade shelf, its set's title from its core's dat (SETDAT),
+ *      asked for directly
+ *   3. its checksum's No-Intro name, from the console's No-Intro list, asked
  *      for directly
- *   3. only for what is left, the collection's listing, matched by name and
- *      then loosely
+ *   4. only for what is left, the collection's listing, matched by name (a
+ *      set's by its title) and then loosely
  *
  * The first two use only raw.githubusercontent.com, which has no hourly cap;
  * the listing is GitHub's API, 60 requests an hour, which runs out after a
@@ -2653,6 +2665,18 @@ async function getArt(n, fails, notes) {
 	for (const s of w.shelves) {
 		const left = new Set(s.games);
 		const cover = (stem) => 'roms/' + s.folder + '/.media/' + stem + '.png';
+		/* Each set's title, for every collection of the shelf: Neo Geo's
+		 * sets are FBNeo's, and libretro's Neo Geo collection files them by
+		 * title too. The device keeps the dat, and matches the listing by
+		 * title after it. */
+		let bySet = [];
+		const sets = s.collections.map((c) => SETDAT[c]).find(Boolean);
+		if (sets && left.size) {
+			const dat = await fetch(sets).catch(() => null);
+			if (dat && dat.ok)
+				bySet = (await (await api('POST', '/api/art/sets?s=' + enc(s.folder),
+				                          await dat.text())).json()).matches;
+		}
 
 		/* The second collection (a console's disc games) only for what the
 		 * first left. */
@@ -2685,6 +2709,10 @@ async function getArt(n, fails, notes) {
 
 			await each([...left].map((stem) => [stem, libretroName(stem)]),
 			           (...a) => t('art.by_name', ...a), false);
+			/* A 404 is not reported: the title can be filed under this
+			 * shelf's other collection, or the listing finds it. */
+			await each(bySet.map((m) => [m.stem, libretroName(m.name)]),
+			           (...a) => t('art.by_name', ...a), 'some');
 
 			if (left.size) {
 				say(t('art.looking_checksum', s.name));

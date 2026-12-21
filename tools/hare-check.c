@@ -1309,7 +1309,7 @@ int main(void)
 		char resp[256];
 		size_t i;
 
-		hare_set_art(NULL, art_seen, NULL, NULL);
+		hare_set_art(NULL, art_seen, NULL, NULL, NULL);
 		CHECK(req("POST", "/api/art/match?s=NES", g_cookie, "abc\ndef", 7,
 		          resp, sizeof resp) == 200 && g_art_seen == 7,
 		      "a 7-byte body reached the handler as %zu bytes", g_art_seen);
@@ -1317,7 +1317,7 @@ int main(void)
 		CHECK(req("POST", "/api/art/match?s=NES", g_cookie, big, sizeof big,
 		          resp, sizeof resp) == 200 && g_art_seen == sizeof big,
 		      "a %zu-byte body reached the handler as %zu bytes", sizeof big, g_art_seen);
-		hare_set_art(NULL, NULL, NULL, NULL);
+		hare_set_art(NULL, NULL, NULL, NULL, NULL);
 	}
 
 	/* The SteamGridDB key: behind the PIN, handed to the hook whole, and a

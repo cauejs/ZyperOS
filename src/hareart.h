@@ -29,10 +29,12 @@ void hareart_init(const systems_cfg *sys, const char *roms_dir);
  * their own names first.
  *
  * THE ORDER THE PAGE TAKES, best-first (Eric, 2026-10-05): the game's own
- * name, then its checksum's No-Intro name (hareart_nointro), both asked for
- * directly, then for what is left the collection's listing - GitHub's API, 60
- * requests an hour - matched by name, checksum and loosely. A No-Intro name is
- * what libretro files a cover under, so the two exact ways need no listing. */
+ * name, then on an arcade shelf its set's title (hareart_sets), then its
+ * checksum's No-Intro name (hareart_nointro), all asked for directly, then
+ * for what is left the collection's listing - GitHub's API, 60 requests an
+ * hour - matched by name (a set's by its title), checksum and loosely. A
+ * No-Intro name and an arcade set's title are what libretro files a cover
+ * under, so the exact ways need no listing. */
 char *hareart_wanted(size_t *len, char *why, size_t wn);
 
 /* {"matches":[...],"left":N} as hareart_match, by checksum alone: each zip's
@@ -40,6 +42,14 @@ char *hareart_wanted(size_t *len, char *why, size_t wn);
  * it directly, and a miss goes on to the listing. */
 char *hareart_nointro(const char *folder, const char *dat, size_t *len,
                       char *why, size_t wn);
+
+/* {"matches":[...],"left":N} as hareart_match, by set: an arcade shelf's
+ * sets ("mvsc") named by their titles in `dat`, libretro-database's dat for
+ * the shelf's core (FBNeo's, MAME 2003-Plus's), as tools/scrape-art.py names
+ * them. The page asks for each title directly; `dat` is kept, so the shelf's
+ * hareart_match and hareart_crc after it look a set up by its title. */
+char *hareart_sets(const char *folder, const char *dat, size_t *len,
+                   char *why, size_t wn);
 
 /* {"matches":[{"stem":..,"name":..,"cover":"roms/<folder>/.media/<stem>.png"}],
  * "left":N}: one match for each game on the shelf still missing a cover that

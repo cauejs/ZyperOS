@@ -265,6 +265,12 @@ bool art_match_subtitle(const char *base, const char *names, char *out, size_t o
  * file carries a name the catalog no longer uses, found by what it is. */
 bool art_dat_name(const char *dat, uint32_t crc, char *out, size_t outn);
 
+/* An arcade set's title, from the clrmamepro dat for its core in
+ * libretro-database (FBNeo's, MAME 2003-Plus's): the game whose zip is
+ * <set>.zip, or false. The web page's set pass (hareart_sets): a set is named
+ * "mvsc" and libretro files its art under its title. */
+bool art_set_title(const char *dat, const char *set, char *out, size_t outn);
+
 /* ---- for a game's Cover and Video page (DESIGN.md 11.34) ----------------
  *
  * libretro's picture of `kind` - "Named_Boxarts", "Named_Titles" or
