@@ -2,6 +2,8 @@
 // drafts only maintainers see; a maintainer edits each, then publishes or
 // discards it. Their authors own them when they sign in with that account.
 import { html, json, redirect, done } from "./http.js";
+import { editRow } from "./history.js";
+import { context } from "./ctx.js";
 import { now, addEvent, setStatus } from "./db.js";
 import { currentPerson } from "./auth/session.js";
 import { cutTitle, BODY_MAX, handhelds, versions } from "./requests.js";
@@ -36,6 +38,8 @@ export async function importDrafts(req, env) {
     }
     if (!["bug", "idea"].includes(x.kind) || !cutTitle(x.title) || !FROM[x.origin_provider] || !x.origin_id || !/^https:\/\//.test(x.origin_url || ""))
       return json({ error: "each item needs kind, title, origin_provider, origin_id and an https origin_url", item: x.title || null }, 400);
+    // An item from a release's notes comes in released in that version
+    if (x.released_in !== undefined && !planVersion(x.released_in)) return json({ error: "released_in is a version, such as 1.1.2", item: x.title || null }, 400);
     // GitHub logins change hands; only the account's number is kept
     if (x.origin_provider === "github" && !/^\d+$/.test(String(x.origin_id))) return json({ error: "a GitHub origin_id is the account's number", item: x.title }, 400);
   }
@@ -45,11 +49,16 @@ export async function importDrafts(req, env) {
   for (const x of items) {
     const t = now();
     if (x.origin_provider === TRACKER && await env.DB.prepare("SELECT 1 FROM requests WHERE origin_provider = 'tracker' AND origin_id = ?").bind(String(x.origin_id)).first()) { skipped++; continue; }
-    const r = await env.DB.prepare(`INSERT OR IGNORE INTO requests (kind, title, body, status, area, handheld, origin_provider, origin_id, origin_name, origin_url, created_at, updated_at)
-      VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(x.kind, cutTitle(x.title), String(x.body || "").slice(0, BODY_MAX),
+    const rel = x.released_in !== undefined ? planVersion(x.released_in) : null;
+    const r = await env.DB.prepare(`INSERT OR IGNORE INTO requests (kind, title, body, status, released_in, area, handheld, origin_provider, origin_id, origin_name, origin_url, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(x.kind, cutTitle(x.title), String(x.body || "").slice(0, BODY_MAX), rel ? "released" : "draft", rel,
       ["firmware", "site", "discord"].includes(x.area) ? x.area : "firmware", handhelds().includes(x.handheld) ? x.handheld : "Every handheld",
       x.origin_provider, String(x.origin_id), String(x.origin_name || "").slice(0, 60), x.origin_provider === TRACKER ? null : x.origin_url, t, t).first();
-    if (r) { created++; if (FROM[x.origin_provider]) await addEvent(env.DB, r.id, `Moved here from ${FROM[x.origin_provider]}`); } else skipped++;
+    if (r) {
+      created++;
+      if (rel) { await addEvent(env.DB, r.id, `From the ${rel} release notes`); await addEvent(env.DB, r.id, `Released in ${rel}`); }
+      else if (FROM[x.origin_provider]) await addEvent(env.DB, r.id, `Moved here from ${FROM[x.origin_provider]}`);
+    } else skipped++;
     // The thread's votes and follows, for the item made now or before (a second run adds new people)
     const rid = r ? r.id : FROM[x.origin_provider] ? (await env.DB.prepare("SELECT id FROM requests WHERE origin_provider = ? AND origin_url = ?").bind(x.origin_provider, x.origin_url).first() || {}).id : null;
     if (rid) await addInterest(env.DB, rid, x);
@@ -110,12 +119,18 @@ ${rows.map(r => html`<form method="post" action="${`/board/inbox/${r.id}/draft`}
 export async function saveDraft(req, env, id) {
   const p = await currentPerson(req, env);
   if (!p || !p.roles.has("maint")) return notFound();
-  const r = await env.DB.prepare("SELECT id FROM requests WHERE id = ? AND status = 'draft'").bind(id).first();
+  const r = await env.DB.prepare("SELECT id, title, body FROM requests WHERE id = ? AND status = 'draft'").bind(id).first();
   if (!r) return notFound();
   const f = await req.formData();
   const title = cutTitle(f.get("title")), body = f.get("body");
-  if (title) await env.DB.prepare("UPDATE requests SET title = ?, updated_at = ? WHERE id = ?").bind(title, now(), id).run();
-  if (body != null) await env.DB.prepare("UPDATE requests SET body = ? WHERE id = ?").bind(String(body).trim().slice(0, BODY_MAX), id).run();
+  const who = { requestId: id, personId: p.id, via: context().via || null };
+  if (title && title !== r.title) await env.DB.batch([
+    env.DB.prepare("UPDATE requests SET title = ?, updated_at = ?, lang = NULL, orig_title = NULL, orig_body = NULL WHERE id = ?").bind(title, now(), id),
+    editRow(env.DB, { ...who, field: "title", old: r.title, neu: title })]);
+  const text = body == null ? null : String(body).trim().slice(0, BODY_MAX);
+  if (text != null && text !== (r.body || "")) await env.DB.batch([
+    env.DB.prepare("UPDATE requests SET body = ?, lang = NULL, orig_title = NULL, orig_body = NULL WHERE id = ?").bind(text, id),
+    editRow(env.DB, { ...who, field: "body", old: r.body || "", neu: text })]);
   const action = f.get("action");
   if (action === "publish") await setStatus(env.DB, id, "accepted", "Accepted");
   if (action === "released") {

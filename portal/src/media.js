@@ -4,13 +4,15 @@
 // small first, but the server checks them all the same).
 import { award } from "./bones.js";
 import { answered } from "./asks.js";
-import { cleanJpeg, cleanPng, cleanWebp, archiveProblem } from "./scrub.js";
+import { cleanJpeg, cleanPng, cleanWebp, archiveProblem, deviceTreeProblem } from "./scrub.js";
 import { html, redirect, done } from "./http.js";
 import { now, requestById, addEvent } from "./db.js";
 import { notify } from "./notify.js";
-import { currentPerson, randomToken } from "./auth/session.js";
+import { currentPerson, randomToken, sha256 } from "./auth/session.js";
+import { withContext } from "./ctx.js";
 import { canSee } from "./requests.js";
 import { page, notFound } from "./pages/layout.js";
+import { px } from "./pages/pixel.js";
 
 const MAX = 5 * 1024 * 1024, PER = 3;
 const LOG_MAX = 10 * 1024 * 1024, LOGS = 10, LOG_SLOT = 100;
@@ -186,15 +188,20 @@ export async function serve(req, env, key) {
   if (!m) return notFound();
   // A comment's picture goes with its comment: hidden, or its author blocked, it is gone
   if (m.comment_id && !(await env.DB.prepare("SELECT 1 FROM comments c JOIN people pe ON pe.id = c.person_id WHERE c.id = ? AND c.hidden = 0 AND pe.blocked = 0").bind(m.comment_id).first())) return notFound();
-  const p = await currentPerson(req, env);
+  const p = await currentPerson(req, env) || (m.kind === "log" ? await linkPerson(req, env, key) : null);
   const r = await requestById(env.DB, m.request_id);
   if (!canSee(r, p)) return notFound();
   if (m.kind === "log") {
     // A merged report's logs are read by whoever reads the item it joined
     const at = r && ["merged", "new"].includes(r.status) && r.merged_into ? r.merged_into : m.request_id;
-    if (!p || !(p.id === m.person_id || await readsLogs(env, at, p))) return notFound();
+    if (!p || !(p.id === m.person_id || await readsLogs(env, at, p))) {
+      const why = await logsWhyNot(env, at, p);
+      return why ? page({ title: "Logs", status: 403, person: p, body: html`<h1>Not yet</h1><p class="sub">${why}</p><p><a href="${`/board/${at}#logs`}">Back to the request</a></p>` }) : notFound();
+    }
     const o = await env.MEDIA.get(key);
     if (!o) return notFound();
+    // Who downloaded it, for the one who sent it
+    if (p.id !== m.person_id) await env.DB.prepare("INSERT INTO log_reads (key, person_id, at) VALUES (?, ?, ?) ON CONFLICT(key, person_id) DO UPDATE SET at = excluded.at").bind(key, p.id, now()).run();
     return new Response(o.body, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${m.name}"`,
       "x-content-type-options": "nosniff", "cache-control": "private, no-store", "x-board": "1" } });
   }
@@ -206,6 +213,30 @@ export async function serve(req, env, key) {
   const o = await env.MEDIA.get(key);
   if (!o) return notFound();
   return new Response(o.body, { headers });
+}
+
+// A coding tool's links to an item's logs (log_links in src/mcp/tools.js):
+// each opens one file for the person who asked, with no website sign-in, for
+// LINK_MS. Only the token's hash is kept.
+export const LINK_MS = 10 * 60 * 1000;
+export async function logLinks(env, p, rows) {
+  const until = now() + LINK_MS;
+  await env.DB.prepare("DELETE FROM log_links WHERE expires_at <= ?").bind(now()).run();
+  const out = [];
+  for (const m of rows) {
+    const t = randomToken();
+    await env.DB.prepare("INSERT INTO log_links (token_hash, key, person_id, expires_at) VALUES (?, ?, ?, ?)").bind(await sha256(t), m.key, p.id, until).run();
+    out.push({ name: m.name, size: m.size, added: new Date(m.created_at).toISOString(), url: `${env.ORIGIN}/board/media/${m.key}?t=${t}` });
+  }
+  return { logs: out, expires_at: new Date(until).toISOString() };
+}
+// The person a link was made for, while it lasts and only for its own file;
+// serve() then checks their rights as it does for a signed-in person
+async function linkPerson(req, env, key) {
+  const t = new URL(req.url).searchParams.get("t");
+  if (!t || t.length > 100) return null;
+  const l = await env.DB.prepare("SELECT person_id FROM log_links WHERE token_hash = ? AND key = ? AND expires_at > ?").bind(await sha256(t), key, now()).first();
+  return l ? withContext({ actAs: l.person_id }, () => currentPerson(new Request(env.ORIGIN + "/board"), env)) : null;
 }
 
 // Its own, and those of reports merged into it (they show here, "from #N")
@@ -224,9 +255,11 @@ ${mine ? html`<form method="post" action="${`/board/${r.id}/media`}" enctype="mu
 }
 
 // ---- Logs -----------------------------------------------------------------
-// A bug's logs: File Transfer's Download logs file (.tar.gz), a .zip, or a
-// text log such as zyperos-setup.txt. Added any time by the people the bug
-// affects; seen only by them and developers, and always as a download.
+// A bug's logs: File Transfer's Download logs file (.tar.gz), a .zip, a text
+// log such as zyperos-setup.txt, or the board's device tree (.dtb, .dtbo) a
+// developer asked for. Added any time by the people the bug affects; seen only
+// by them and developers, and always as a download.
+const DTB = /\.dtbo?$/i;
 function logKind(b, name) {
   if (b[0] === 0x1f && b[1] === 0x8b) return true;
   if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return true;
@@ -236,11 +269,33 @@ function logKind(b, name) {
 const cleanName = n => String(n || "log").split(/[\\/]/).pop().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "").slice(0, 80) || "log";
 const isDev = p => !!p && !p.blocked && (p.roles.has("dev") || p.roles.has("maint"));
 // Logs hold a person's own details: they open only for whoever added them,
-// the developers on the request's claim, and maintainers
+// maintainers, and the developers on the request's approved claim whose
+// GitHub account is 30 days old or whom a maintainer let in
+const LOG_DAYS = 30, DAY = 86400000;
+const githubDays = p => p.github_created_at ? Math.floor((now() - p.github_created_at) / DAY) : 0;
+const logsOpenTo = p => p.roles.has("maint") || !!p.logs_ok || githubDays(p) >= LOG_DAYS;
+// Why a developer on the claim cannot read them yet, or "" when they can (or are not on it)
+export async function logsWhyNot(env, requestId, p) {
+  if (!p || p.blocked || p.roles.has("maint")) return "";
+  const c = await env.DB.prepare("SELECT c.approved FROM claim_people cp JOIN claims c ON c.request_id = cp.request_id WHERE cp.request_id = ? AND cp.person_id = ?").bind(requestId, p.id).first();
+  if (!c) return "";
+  if (!c.approved) return "The logs open once a maintainer approves your claim.";
+  if (!logsOpenTo(p)) { const d = githubDays(p); return `Logs open for developers whose GitHub account is ${LOG_DAYS} days old, or once a maintainer lets you in. Yours is ${d} ${d === 1 ? "day" : "days"} old.`; }
+  return "";
+}
 export async function readsLogs(env, requestId, p) {
   if (!p || p.blocked) return false;
   if (p.roles.has("maint")) return true;
-  return !!(await env.DB.prepare("SELECT 1 FROM claim_people WHERE request_id = ? AND person_id = ?").bind(requestId, p.id).first());
+  if (!logsOpenTo(p)) return false;
+  return !!(await env.DB.prepare("SELECT 1 FROM claim_people cp JOIN claims c ON c.request_id = cp.request_id WHERE cp.request_id = ? AND cp.person_id = ? AND c.approved = 1").bind(requestId, p.id).first());
+}
+// A maintainer lets a developer read logs before their GitHub account is 30 days old
+export async function allowLogs(req, env, id) {
+  const p = await currentPerson(req, env);
+  if (!p || !p.roles.has("maint")) return notFound();
+  const who = Number((await req.formData()).get("person"));
+  if (Number.isInteger(who) && who > 0) await env.DB.prepare("UPDATE people SET logs_ok = 1 WHERE id = ?").bind(who).run();
+  return done(`/board/${id}#logs`, "saved");
 }
 async function affected(env, r, p) {
   if (!p || p.blocked) return false;
@@ -262,8 +317,10 @@ export async function addLog(req, env, ctx, id) {
   if (await dayFull(env, p, f.size)) return no(429, "That is a day's uploads. You can add more tomorrow.");
   const bytes = new Uint8Array(await f.arrayBuffer());
   const name = cleanName(f.name);
-  if (!logKind(bytes, name)) return no(400, "Logs can be File Transfer's Download logs file (.tar.gz), a .zip, or a .txt or .log file.");
-  const bad = await archiveProblem(bytes, name);
+  // A name that says device tree must be one; any other is a log by its first bytes
+  const bad = DTB.test(name) ? deviceTreeProblem(bytes)
+    : !logKind(bytes, name) ? "Logs can be File Transfer's Download logs file (.tar.gz), a .zip, a .txt or .log file, or a device tree (.dtb, .dtbo)."
+    : await archiveProblem(bytes, name);
   if (bad) return no(400, bad);
   const key = `l/${id}/${randomToken(12)}-${name}`;
   let took;
@@ -288,7 +345,8 @@ const HOW = hh => html`<details class="how"><summary>How to get your logs</summa
 <li>Click <b>Download logs</b> (behind <b>⋯</b> on a phone). You get one <code>.tar.gz</code> file. Names of networks, headsets and accounts are hidden in it.</li>
 <li>Add that file here.</li></ol>
 <p class="small"><b>Screen black, or no Wi-Fi?</b> Turn the handheld off and put its card in a computer. Make a .zip of the folder ${LOG_DIR[hh] ? html`<code>${`.userdata/${LOG_DIR[hh]}/logs`}</code>` : html`<code>logs</code> in the card's <code>.userdata</code> folder`} and add it here.</p>
-<p class="small">If the handheld restarted by itself, write the code from <b>MENU &gt; About ZyperOS &gt; Last Restart</b> in a comment. If the first start stopped, add <code>zyperos-setup.txt</code> from the card's boot drive.</p></details>`;
+<p class="small">If the handheld restarted by itself, write the code from <b>MENU &gt; About ZyperOS &gt; Last Restart</b> in a comment. If the first start stopped, add <code>zyperos-setup.txt</code> from the card's boot drive.</p>
+<p class="small"><b>A developer asked for your handheld's device tree?</b> Add the <code>.dtb</code> file from the boot drive of the card it came with, as it is, or in a .zip with your logs.</p></details>`;
 
 // A maintainer's mark: these logs helped find the cause; their sender earns 10
 export async function logsHelped(req, env, ctx, id) {
@@ -308,12 +366,22 @@ export async function logsBlock(env, r, p) {
   const canAdd = open && await affected(env, r, p);
   const reads = await readsLogs(env, r.id, p);
   const sees = x => p && (reads || x.person_id === p.id);
+  const why = rows.length ? await logsWhyNot(env, r.id, p) : "";
+  // Who downloaded each log, for its sender and maintainers
+  const mine = rows.filter(x => p && (x.person_id === p.id || p.roles.has("maint")));
+  const readers = {};
+  if (mine.length) for (const x of (await env.DB.prepare(`SELECT lr.key, pe.name FROM log_reads lr JOIN people pe ON pe.id = lr.person_id WHERE lr.key IN (${mine.map(() => "?").join(",")}) ORDER BY lr.at`).bind(...mine.map(x => x.key)).all()).results) (readers[x.key] = readers[x.key] || []).push(x.name);
+  // A maintainer sees who on the claim waits for the 30 days, and lets them in
+  const waiting = p && p.roles.has("maint") && rows.length ? (await env.DB.prepare(`SELECT pe.id, pe.name, pe.github_created_at FROM claim_people cp JOIN people pe ON pe.id = cp.person_id
+    WHERE cp.request_id = ? AND pe.logs_ok = 0 AND (pe.github_created_at IS NULL OR pe.github_created_at > ?)`).bind(r.id, now() - LOG_DAYS * DAY).all()).results : [];
   const kb = n => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
   const count = rows.length === 1 ? "1 log file" : `${rows.length} log files`;
-  return html`<section class="logs" id="logs" aria-label="Logs"><h2>Logs</h2>
+  return html`<section class="logs" id="logs" aria-label="Logs"><h2 class="sr">Logs</h2>
 ${rows.length ? html`<p class="small">${count}. Only whoever added each one, the developers working on it and maintainers can open them.</p>
-<ul class="loglist">${rows.filter(sees).map(x => html`<li><a href="${"/board/media/" + x.key}" download>${x.name}</a> <span class="small">${kb(x.size)} · ${x.who}${x.request_id !== r.id ? ` · from #${x.request_id}` : ""}</span>${p && p.roles.has("maint") && x.person_id !== p.id ? html` <form method="post" action="${`/board/${r.id}/logs/helped`}" class="inline"><input type="hidden" name="key" value="${x.key}"><button class="btn small quiet" title="Its sender earns 10 bones">They helped</button></form>` : ""}</li>`)}</ul>` : html`<p class="small">No logs yet.</p>`}
-${!p && open && r.kind === "bug" ? html`${HOW(r.handheld)}<a class="btn" href="${"/board/signin?return=" + encodeURIComponent(`/board/${r.id}#logs`)}">Sign in to add your logs</a>` : ""}
-${canAdd ? html`${HOW(r.handheld)}<form method="post" action="${`/board/${r.id}/logs`}" enctype="multipart/form-data" class="row2"><label class="filebtn" for="logf">Add a log file</label><input id="logf" class="sr" type="file" name="file" accept=".gz,.tgz,.zip,.txt,.log,application/gzip,application/zip,text/plain" required><button class="btn">Upload</button></form>` : ""}
+<ul class="loglist">${rows.filter(sees).map(x => html`<li><a href="${"/board/media/" + x.key}" download>${x.name}</a> <span class="small">${kb(x.size)} · ${x.who}${x.request_id !== r.id ? ` · from #${x.request_id}` : ""}${readers[x.key] ? ` · Downloaded by ${readers[x.key].join(", ")}` : ""}</span>${p && p.roles.has("maint") && x.person_id !== p.id ? html` <form method="post" action="${`/board/${r.id}/logs/helped`}" class="inline"><input type="hidden" name="key" value="${x.key}"><button class="btn small quiet" title="Its sender earns 10 bones">They helped</button></form>` : ""}</li>`)}</ul>` : html`<p class="small">No logs yet.</p>`}
+${why ? html`<div class="notice" role="status">${px("warn")}<div>${why}</div></div>` : ""}
+${waiting.map(w => html`<form method="post" action="${`/board/${r.id}/logs/allow`}" class="inline"><input type="hidden" name="person" value="${w.id}"><span class="small">${w.name}'s GitHub account is ${githubDays(w)} days old. </span><button class="btn small">Let ${w.name} read logs</button></form>`)}
+${!p && open && r.kind === "bug" ? html`<details class="addlogs"><summary>Add logs</summary>${HOW(r.handheld)}<a class="btn" href="${"/board/signin?return=" + encodeURIComponent(`/board/${r.id}#logs`)}">Sign in to add your logs</a></details>` : ""}
+${canAdd ? html`<details class="addlogs"><summary>Add logs</summary>${HOW(r.handheld)}<form method="post" action="${`/board/${r.id}/logs`}" enctype="multipart/form-data" class="row2"><label class="filebtn" for="logf">Add a log or .dtb file</label><input id="logf" class="sr" type="file" name="file" accept=".gz,.tgz,.zip,.txt,.log,.dtb,.dtbo,application/gzip,application/zip,text/plain" required><button class="btn">Upload</button></form></details>` : ""}
 </section>`;
 }

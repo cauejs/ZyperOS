@@ -7,7 +7,6 @@ import { json } from "./http.js";
 import { now, addEvent, putSetting } from "./db.js";
 import { touch } from "./claims.js";
 import { notify } from "./notify.js";
-import { tellPr } from "./discord.js";
 
 const LINK = /^\s*(fixes|part of)\s+(?:https?:\/\/)?zyperos\.com\/board\/(\d+)\b/gim;
 export function parseLinks(body) {
@@ -33,8 +32,32 @@ async function verify(req, env, body) {
   return d === 0;
 }
 
-const gh = (env, path) => fetch(`https://api.github.com/repos/${env.REPO || "tarikbc/ZyperOS"}${path}`,
-  { headers: { Authorization: "Bearer " + env.GITHUB_TOKEN, Accept: "application/vnd.github+json", "User-Agent": "zyper-board" } });
+const gh = (env, path, init = {}) => fetch(`https://api.github.com/repos/${env.REPO || "tarikbc/ZyperOS"}${path}`,
+  { headers: { Authorization: "Bearer " + env.GITHUB_TOKEN, Accept: "application/vnd.github+json", "User-Agent": "zyper-board" }, ...init });
+
+// The repository's stars and contributors (people, not bots), for the
+// README's numbers (src/readme.js); null for what GitHub did not answer
+export async function repoCounts(env) {
+  if (!env.GITHUB_TOKEN) return { stars: null, contributors: null };
+  const get = async path => {
+    try {
+      // A slow GitHub must not hold the timer
+      const r = await gh(env, path, { signal: AbortSignal.timeout(Number(env.GITHUB_TIMEOUT_MS) || 5000) });
+      return r.status === 204 ? [] : r.ok ? await r.json() : null;
+    } catch { return null; }
+  };
+  const repo = await get("");
+  const stars = repo && Number.isInteger(repo.stargazers_count) ? repo.stargazers_count : null;
+  let contributors = 0;
+  // 100 a page, 1,000 at most
+  for (let page = 1; page <= 10; page++) {
+    const list = await get(`/contributors?per_page=100&page=${page}`);
+    if (!Array.isArray(list)) { contributors = null; break; }
+    contributors += list.filter(u => u && u.type === "User").length;
+    if (list.length < 100) break;
+  }
+  return { stars, contributors };
+}
 
 async function countedReleases(env) {
   const r = await gh(env, "/releases?per_page=50");
@@ -89,12 +112,12 @@ async function advance(env, ctx, id, rels, cache) {
   }
   if (fin) {
     if (await moveIf(db, id, "released", ["accepted", "progress", "ready"], `Released in ${label(fin)}`, { released_in: label(fin), ready_in: r.ready_in || (rc && cmp(rc, fin) < 0 ? label(rc) : null) })) {
-      await notify(env, ctx, id, `Released in ${label(fin)}.`, { to: "followers" });
+      await notify(env, ctx, id, `Released in ${label(fin)}.`, { to: "followers", origin: true });
       await onShipped(env, ctx, id, label(fin));
     }
   } else if (rc) {
     if (await moveIf(db, id, "ready", ["accepted", "progress"], `Ready to test in ${label(rc)}`, { ready_in: label(rc) }))
-      await notify(env, ctx, id, `Ready to test in ${label(rc)}. Install it, then tell us if it works.`, { to: "followers" });
+      await notify(env, ctx, id, `Ready to test in ${label(rc)}. Install it, then tell us if it works.`, { to: "followers", origin: true });
   }
 }
 
@@ -106,7 +129,7 @@ async function settle(env, ctx, id, state) {
   const r = await db.prepare("SELECT area FROM requests WHERE id = ?").bind(id).first();
   if (r.area !== "firmware") {
     if (await moveIf(db, id, "released", ["accepted", "progress"], "Released")) {
-      await notify(env, ctx, id, "Released: it is live now.", { to: "followers" });
+      await notify(env, ctx, id, "Released: it is live now.", { to: "followers", origin: true });
       await onShipped(env, ctx, id, null);
     }
     return;
@@ -130,6 +153,7 @@ async function onPull(env, ctx, p, action) {
   if (p.state === "closed" && !p.merged) {
     const had = (await db.prepare("SELECT request_id FROM prs WHERE number = ?").bind(n).all()).results;
     await db.batch([db.prepare("DELETE FROM prs WHERE number = ?").bind(n), db.prepare("DELETE FROM unlinked_prs WHERE number = ?").bind(n)]);
+    for (const h of had) await addEvent(db, h.request_id, `Pull request #${n} was closed`);
     for (const h of had) await settle(env, ctx, h.request_id, state);
     return;
   }
@@ -140,6 +164,7 @@ async function onPull(env, ctx, p, action) {
   // The links a maintainer made in the review queue hold whatever the description says
   const kept = (await db.prepare("SELECT request_id AS n, rel FROM prs WHERE number = ? AND manual = 1").bind(n).all()).results;
   const mine = [...said, ...kept.filter(k => !said.some(l => l.n === k.n))];
+  const before = (await db.prepare("SELECT request_id FROM prs WHERE number = ?").bind(n).all()).results.map(x => x.request_id);
   const mergedAt = p.merged ? (Date.parse(p.merged_at || "") || now()) : null;
   const sha = p.merged ? p.merge_commit_sha : null;
   await db.batch([
@@ -149,6 +174,8 @@ async function onPull(env, ctx, p, action) {
       .bind(n, l.n, l.rel, pstate, sha, mergedAt)),
     db.prepare("UPDATE prs SET state = ?, merge_sha = ?, merged_at = ? WHERE number = ? AND manual = 1").bind(pstate, sha, mergedAt, n),
   ]);
+  // A new link is a line in the item's history
+  for (const l of said) if (!before.includes(l.n)) await addEvent(db, l.n, `Pull request #${n} ${l.rel === "fixes" ? "fixes it" : "is part of it"}`);
   await keepUnlinked(env, p, mine.length > 0, pstate, sha, mergedAt);
   // A PR is activity on a claim only when its author is on that claim
   const author = p.user && await db.prepare("SELECT person_id FROM identities WHERE provider = 'github' AND provider_id = ?").bind(String(p.user.id)).first();
@@ -168,12 +195,9 @@ async function keepUnlinked(env, p, linked, state, sha, mergedAt) {
   const db = env.DB;
   const outside = p.user && p.user.type !== "Bot" && !INSIDE.includes(p.author_association);
   if (linked || !outside) return db.prepare("DELETE FROM unlinked_prs WHERE number = ?").bind(p.number).run();
-  const seen = await db.prepare("SELECT 1 FROM unlinked_prs WHERE number = ?").bind(p.number).first();
   await db.prepare(`INSERT INTO unlinked_prs (number, title, url, author_id, author_login, state, merge_sha, merged_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(number) DO UPDATE SET title = excluded.title, state = excluded.state, merge_sha = excluded.merge_sha, merged_at = excluded.merged_at`)
     .bind(p.number, String(p.title || "").slice(0, 200), String(p.html_url || ""), String(p.user.id), String(p.user.login || "").slice(0, 60), state, sha, mergedAt, now()).run();
-  // #mod-log hears of it once, when it first arrives
-  if (!seen) await tellPr(env, p.number, p.title, p.user.login).catch(e => console.error("mod-log", e.message));
 }
 
 // The review queue's Link: a maintainer's link from a PR to an item. It

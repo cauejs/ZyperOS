@@ -2,13 +2,14 @@
 // becomes a row (the bell lists them), then goes out the way the person
 // signs in: a Discord message from Zyper, or an email.
 import { html, redirect } from "./http.js";
+import { timeTag } from "./when.js";
 import { currentPerson } from "./auth/session.js";
 import { page } from "./pages/layout.js";
 import { now } from "./db.js";
 
 // to: 'reporter' | 'followers' | 'claimers' | a person id | an array of those.
 // The person whose action it was is not told about it.
-export async function notify(env, ctx, requestId, text, { to = "followers", actor = 0 } = {}) {
+export async function notify(env, ctx, requestId, text, { to = "followers", actor = 0, origin = false } = {}) {
   const db = env.DB, ids = new Set();
   for (const t of [].concat(to)) {
     let rows = [];
@@ -19,6 +20,18 @@ export async function notify(env, ctx, requestId, text, { to = "followers", acto
     rows.forEach(r => ids.add(r.id));
   }
   ids.delete(actor);
+  // A reporter with no Board account, whose post is linked to their Discord
+  // account (Zyper's forms, the imports): a DM with the link, and how to
+  // follow it or stop these, only for the steps that pass origin (Accepted,
+  // Closed, Merged, Ready to test, Released: the maintainers' and the
+  // releases' own words, never another person's name)
+  if (origin) {
+    const o = await db.prepare("SELECT origin_id FROM requests WHERE id = ? AND person_id IS NULL AND origin_provider = 'discord'").bind(requestId).first();
+    if (o && /^\d{15,25}$/.test(String(o.origin_id)) && env.DISCORD_TOKEN) {
+      const link = `${env.ORIGIN}/board/${requestId}`;
+      ctx.waitUntil(discordMessage(env, String(o.origin_id), `${plain(text)}\n${link}\nSign in to the Board with Discord to follow it, or to turn these messages off: ${env.ORIGIN}/board/signin`).catch(() => {}));
+    }
+  }
   if (!ids.size) return [];
   const t = now();
   await db.batch([...ids].map(id => db.prepare("INSERT INTO updates (person_id, request_id, text, created_at) SELECT ?, ?, ?, ? FROM people WHERE id = ? AND deleted_at IS NULL")
@@ -90,8 +103,7 @@ export async function updatesPage(req, env) {
   const rows = (await env.DB.prepare(`SELECT u.text, u.created_at, u.seen, u.request_id, r.title FROM updates u LEFT JOIN requests r ON r.id = u.request_id
     WHERE u.person_id = ? ORDER BY u.id DESC LIMIT 100`).bind(p.id).all()).results;
   await env.DB.prepare("UPDATE updates SET seen = 1 WHERE person_id = ? AND seen = 0").bind(p.id).run();
-  const fmt = t => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   return page({ title: "Updates", person: { ...p, unread: 0 }, body: html`<h1>Updates</h1>
-${rows.length ? html`<ul class="upd">${rows.map(u => html`<li class="${u.seen ? "" : "unseen"}"><a href="${`/board/${u.request_id}`}"><b>${u.text}</b><span>#${u.request_id} ${u.title || ""} · ${fmt(u.created_at)}</span></a></li>`)}</ul>`
+${rows.length ? html`<ul class="upd">${rows.map(u => html`<li class="${u.seen ? "" : "unseen"}"><a href="${`/board/${u.request_id}`}"><b>${u.text}</b><span>#${u.request_id} ${u.title || ""} · ${timeTag(u.created_at)}</span></a></li>`)}</ul>`
   : html`<p class="sub">Nothing yet. You hear here when something you follow moves.</p>`}` });
 }

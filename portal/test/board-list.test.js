@@ -6,7 +6,8 @@ import { wipe, call, request, signedIn, vote, person } from "./helpers.js";
 
 beforeEach(wipe);
 const text = async r => (await r).text();
-const titles = t => [...t.matchAll(/<span class="ti">([^<]*)<\/span>/g)].map(m => m[1]);
+// A row's title, after the kind's mark a phone shows before it
+const titles = t => [...t.matchAll(/<span class="ti">(?:<span class="kd">[\s\S]*?<\/span>)?([^<]*)<\/span>/g)].map(m => m[1]);
 
 describe("finding a request", () => {
   beforeEach(async () => {
@@ -31,9 +32,16 @@ describe("finding a request", () => {
   it("sorts by votes or by newest", async () => {
     const id = (await env.DB.prepare("SELECT id FROM requests WHERE title LIKE 'Hide%'").first()).id;
     await vote(id, await person("a")); await vote(id, await person("b"));
-    expect(titles(await text(call("/board")))[0]).toBe("Hide games I finished");
+    // In progress first, whatever its votes, then the most voted
+    expect(titles(await text(call("/board"))).slice(0, 2)).toEqual(["Sound crackles in PSP games", "Hide games I finished"]);
     expect(titles(await text(call("/board?sort=newest")))[0]).toBe("Hide games I finished");
     expect(titles(await text(call("/board?sort=newest")))[2]).toBe("Screen stays black after sleep");
+  });
+  it("puts every item in progress first, by votes among them", async () => {
+    const work = (await env.DB.prepare("SELECT id FROM requests WHERE title LIKE 'Screen%'").first()).id;
+    await env.DB.prepare("UPDATE requests SET status = 'progress' WHERE id = ?").bind(work).run();
+    await vote(work, await person("a"));
+    expect(titles(await text(call("/board"))).slice(0, 3)).toEqual(["Screen stays black after sleep", "Sound crackles in PSP games", "Hide games I finished"]);
   });
   it("says how many it found, and what to do when none match", async () => {
     expect(await text(call("/board?q=black+sleep"))).toContain("1 request");

@@ -20,9 +20,20 @@ command = "node tools/gen-header.mjs"
 [assets]
 directory = "public"
 binding = "ASSETS"
-run_worker_first = true
+# The Board's own files (public/board/*) go straight from the edge; the Worker
+# runs only for what is not a file. With Smart Placement the Worker runs by
+# the database, so a file sent through it would cross the ocean too.
+run_worker_first = false
+
+# Run the Worker beside its database (D1 is in Eastern North America), so a
+# page's reads take milliseconds each, not a round trip from the visitor's
+# city; the visitor pays that trip once. Static files stay at the edge.
+[placement]
+mode = "smart"
 
 [vars]
+# Signed-out visitors' list, item and Pack pages are kept this long (src/index.js)
+PAGE_CACHE_SECONDS = "60"
 # Google and Apple sign-in: public ids (the secrets: sh tools/set-signins.sh)
 GOOGLE_CLIENT_ID = "1053428591214-jap620rbuv7v3c72eh72dueosobht3km.apps.googleusercontent.com"
 APPLE_SERVICES_ID = "com.zyperos.board"
@@ -56,7 +67,11 @@ name = "EMAIL"
 
 # Daily: claims that ran out, and the 3-day warnings
 [triggers]
-crons = ["0 9 * * *"]
+# One timer (the account's plan limits how many): every 15 minutes #mod-log
+# hears of what waits for review an hour with no moderator (src/discord.js
+# tellPending), once an hour the README's numbers are asked for again
+# (src/readme.js), and the 09:00 UTC tick also runs the daily jobs
+crons = ["*/15 * * * *"]
 
 # Tools' sign-ins (OAuth grants and tokens, hashed): src/index.js
 [[kv_namespaces]]
