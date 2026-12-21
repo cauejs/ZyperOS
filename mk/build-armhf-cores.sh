@@ -412,6 +412,51 @@ cp $so scummvm.zip /out/
 	echo 7d2709da5136866589f7602f5f5a7b17de03420e > "$VENDOR/scummvm/.pin"
 fi
 
+# The Dreamcast's default core, flycast2021, also NAOMI's and Atomiswave's,
+# with OpenGL ES 2 (its HAVE_OPENGLES2): mk/build-flycast2021.sh's source,
+# ROCKNIX's pin of metallic77's fork, and its four patches, on the fork's
+# own Cortex-A7 target for Mesa, platform=rpi2-mesa (the ARM dynarec,
+# NEON, hard float, single-precision floats, LOW_END, ES through
+# libGLESv2), with HAVE_OPENMP=0 as there. Not its classic_armv7_a7: that
+# compiles with -flto=4 -fwhole-program and links without -flto, as
+# ParallelN64's does (below). In ARM mode (-marm, which the fork's other
+# 32-bit ARM targets give and rpi2 leaves to the compiler): Ubuntu's armhf
+# gcc makes Thumb-2, whose calls from the SH4 dynarec's driver.cpp to
+# ngen_arm.S and the block manager did not reach ("relocation truncated
+# to fit: R_ARM_THM_CALL", 2026-12-21). Its ngen_arm.S has no
+# .note.GNU-stack: --noexecstack, as FBNeo and PicoDrive above.
+if want flycast2021; then
+	pin=603814c9f73b773c455d9a497f389d2f93a257fd
+	tar_sha=$(sed -n 's/^TAR_SHA=\([0-9a-f]\{64\}\).*/\1/p' "$ROOT/mk/build-flycast2021.sh")
+	[ "$(sed -n 's/^PIN=\([0-9a-f]*\).*/\1/p' "$ROOT/mk/build-flycast2021.sh")" = "$pin" ] ||
+		{ echo "!! mk/build-flycast2021.sh pins another flycast2021: build that one here too" >&2; exit 1; }
+	src="$WORK/flycast2021"
+	mkdir -p "$src"
+	tar="$src/flycast-$pin.tar.gz"
+	[ -f "$tar" ] || curl -sSfL -o "$tar" "https://github.com/metallic77/flycast/archive/$pin.tar.gz"
+	[ "$(sha256 "$tar")" = "$tar_sha" ] || { echo "!! flycast2021 source sha256 $(sha256 "$tar"), expected $tar_sha" >&2; exit 1; }
+	rm -rf "$src/flycast-$pin"
+	tar -xzf "$tar" -C "$src"
+	tree="$src/flycast-$pin"
+	for p in postprocess-render disk-paths vmem-fd disc-swap; do
+		patch -s -d "$tree" -p1 < "$ROOT/mk/patches/flycast2021-$p.patch"
+	done
+	docker build --platform $XPLAT -q --target build -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles "$ROOT/mk" >/dev/null
+	docker build --platform linux/arm/v7 -q --target load -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles-load "$ROOT/mk" >/dev/null
+	docker run --rm --platform $XPLAT -v "$tree:/src" -w /src -e CHECK="$CHECK" zyperos-armhf-gles bash -c '
+set -e
+X=arm-linux-gnueabihf-
+make -j"$(nproc)" platform=rpi2-mesa ARCH=arm HAVE_OPENMP=0 GIT_VERSION=603814c \
+	CC="${X}gcc -marm -Wa,--noexecstack" CXX="${X}g++ -marm -Wa,--noexecstack" AR=${X}ar \
+	> build.log 2>&1 || { tail -40 build.log >&2; exit 1; }
+so=flycast_libretro.so
+${X}strip --strip-unneeded $so
+${X}readelf -d $so | grep -q "NEEDED.*libGLESv2" || { echo "!! $so does not name libGLESv2" >&2; exit 1; }
+GLES=1 sh -ec "$CHECK" check $so
+'
+	LOAD_IMAGE=zyperos-armhf-gles-load finish flycast2021 "$tree/flycast_libretro.so" db7cd318bc21582bee4dcfbc8ab25ae0e6f2652f3bb18e0f3d0b233346e46bb9 603814c 1
+fi
+
 # The Nintendo 64's default core, ParallelN64 with Glide64 on OpenGL ES 2,
 # built for armhf from parallel-n64 df52ac4 (2026-12-10), not from
 # mk/build-parallel-n64.sh's 334998e (ROGUE OS's, which the aarch64
