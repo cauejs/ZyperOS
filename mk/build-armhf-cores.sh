@@ -412,27 +412,36 @@ cp $so scummvm.zip /out/
 	echo 7d2709da5136866589f7602f5f5a7b17de03420e > "$VENDOR/scummvm/.pin"
 fi
 
-# The Nintendo 64's default core, ParallelN64 with Glide64 on OpenGL ES 2:
-# mk/build-parallel-n64.sh's source (its PIN and TAR_SHA, read from it) and
-# its frozen __DATE__, as that script builds it: platform=unix-gles (GLES
-# 2, libGLESv2) with the CPUFLAGS of the core's own Cortex-A7 target (its
-# rpi2's: NEON, hard float, the 32-bit ARM dynarec, ARM_FIX), and
-# -DCLASSIC's 320x240 first, as the aarch64 build has it. Not its
-# classic_armv7_a7: that compiles with -flto=4 -fwhole-program and links
-# without -flto, and the library came out with nothing in it but a stub
-# (no retro_api_version, 2026-12-20). That script's one
-# patch is the aarch64 dynarec's and has no part here: the ARM dynarec's
-# asserts call nothing that does work. Over its libretro-common's
-# libco/armeabi.c, the file mk/patches/armhf/libco-armeabi-vfp.patch makes
-# of libretro-common 879c8d5's (the co_switch that keeps d8-d15 and FPSCR):
-# the emulation, the HLE RSP and Glide64 run on a libco cothread, as on
-# aarch64. Its own file is 879c8d5's co_switch, older lines; a pin with
-# another stops here. Its dynarec's linkage_arm.S has no .note.GNU-stack:
-# --noexecstack, as FBNeo and PicoDrive above. Linked and loaded with
-# Ubuntu's armhf libGLESv2 (mk/armhf-gles.Dockerfile).
+# The Nintendo 64's default core, ParallelN64 with Glide64 on OpenGL ES 2,
+# built for armhf from parallel-n64 df52ac4 (2026-12-10), not from
+# mk/build-parallel-n64.sh's 334998e (ROGUE OS's, which the aarch64
+# handhelds keep). 334998e's 32-bit ARM dynarec, the one this build runs
+# (aarch64 has its own), checks invalid_code on a store through a host
+# register that does not hold the pointer: Super Mario 64 died with SIGSEGV
+# at 0x803e3c18 at frame 875 and Donkey Kong 64 at frame 277, on the
+# GA36-MB (its log, 2026-12-20) and the same in an armhf container under
+# QEMU on Mesa's llvmpipe, three runs out of three; on the cached
+# interpreter both ran on. Loading INVCP on the branch paths that skip it,
+# as pcsx_rearmed's same dynarec does, changed nothing in the code made.
+# parallel-n64's own 2026 fixes to this dynarec (ari64: 19bba75f, moves
+# that clobbered each other's source; 6b28d6ce, aa0539d3 and twenty more)
+# are in df52ac4, on which both games ran 3000 frames there. Built with
+# the CPUFLAGS of the core's own Cortex-A7 target (its rpi2's: NEON, hard
+# float, the ARM dynarec, ARM_FIX) and -DCLASSIC's 320x240 first, as
+# platform=unix-gles (GLES 2, libGLESv2). Not its classic_armv7_a7: that
+# compiles with -flto=4 -fwhole-program and links without -flto, and the
+# library came out with nothing in it but a stub (no retro_api_version,
+# 2026-12-20). ZyperOS's parallel-n64 patch is in df52ac4 already (genimm
+# outside assert, #818) and is aarch64's; df52ac4 runs the emulation in
+# steps on the frontend's thread, with no libco, so neither libco patch has
+# a part here. The stamp names them as the aarch64 core's does (the same
+# prefix, mk/core-stamp.sh). Its dynarec's linkage_arm.S has no
+# .note.GNU-stack: --noexecstack, as FBNeo and PicoDrive above. Linked and
+# loaded with Ubuntu's armhf libGLESv2 (mk/armhf-gles.Dockerfile).
 if want parallel_n64; then
-	val_n64() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$ROOT/mk/build-parallel-n64.sh"; }
-	pin=$(val_n64 PIN); tar_sha=$(val_n64 TAR_SHA); epoch=$(val_n64 SOURCE_DATE_EPOCH)
+	pin=df52ac47ba39cc9708ce493cd046950d8a51c886
+	tar_sha=75a59e66cd57ddf0de2c0e94e825501ef6e7110981c007beb08c57ac5a705dcf
+	epoch=1796868069   # 2026-12-10T02:01:09Z, the commit's
 	src="$WORK/parallel_n64"
 	mkdir -p "$src"
 	tar="$src/parallel-n64-$pin.tar.gz"
@@ -441,13 +450,6 @@ if want parallel_n64; then
 	rm -rf "$src/parallel-n64-$pin"
 	tar -xzf "$tar" -C "$src"
 	tree="$src/parallel-n64-$pin"
-	lc="$WORK/libretro-common-879c8d5"
-	clone "$lc" libretro/libretro-common 879c8d507b0b52e77e27d759239c2b5df1e26dfd
-	patch -s -p1 -d "$lc" < "$ROOT/mk/patches/armhf/libco-armeabi-vfp.patch"
-	own=$(sha256 "$tree/libretro-common/libco/armeabi.c")
-	[ "$own" = 2cd146a35364d246e64c6e25868358b9756c5df42097f6dc8254a4fd933eee04 ] ||
-		{ echo "!! parallel_n64's libco/armeabi.c is not the one read here ($own)" >&2; exit 1; }
-	cp "$lc/libco/armeabi.c" "$tree/libretro-common/libco/armeabi.c"
 	docker build --platform $XPLAT -q --target build -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles "$ROOT/mk" >/dev/null
 	docker build --platform linux/arm/v7 -q --target load -f "$ROOT/mk/armhf-gles.Dockerfile" -t zyperos-armhf-gles-load "$ROOT/mk" >/dev/null
 	docker run --rm --platform $XPLAT -v "$tree:/src" -w /src -e SOURCE_DATE_EPOCH="$epoch" \
@@ -465,7 +467,7 @@ ${X}strip --strip-unneeded $so
 ${X}readelf -d $so | grep -q "NEEDED.*libGLESv2" || { echo "!! $so does not name libGLESv2" >&2; exit 1; }
 GLES=1 sh -ec "$CHECK" check $so
 '
-	LOAD_IMAGE=zyperos-armhf-gles-load finish parallel_n64 "$tree/parallel_n64_libretro.so" babcf9ccf49e36bea10f73dfea19d4e7277fc539aefa881439932e6cc6d4a2ba "$(echo "$pin" | cut -c1-7)" 1
+	LOAD_IMAGE=zyperos-armhf-gles-load finish parallel_n64 "$tree/parallel_n64_libretro.so" 5b99ce8584ffea2be7282d9f86bb459192c01cf5a0f44ff6ce67a024bafeabff "$(echo "$pin" | cut -c1-7)" 1
 fi
 
 # J2ME (FreeJ2ME-Plus): mk/build-freej2me.sh's commit and its four patches,
