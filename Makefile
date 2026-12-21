@@ -2419,6 +2419,11 @@ check-rootswitch:
 check-rg35xxsp-boot:
 	@sh tools/rg35xxsp-boot-check.sh
 
+# The GA36-MB's boot, run the way U-Boot runs it (tools/ga36-boot-check.sh):
+# the panel's tree, a slot with its files boots, one without falls back
+check-ga36-boot:
+	@sh tools/ga36-boot-check.sh
+
 # Where the Brick's first start puts the games partition (its datapart): after
 # root B, partition 5, never over what a card of another layout holds
 check-datapart:
