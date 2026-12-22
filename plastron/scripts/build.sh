@@ -190,7 +190,10 @@ plastron_fresh_locals "$OUTPUT"
 #     a patch added to a version that did not change is never applied;
 #   - the kernel's patches, config and device trees, and busybox's config
 #     fragments: a new kernel patch was not applied on 2026-11-05, and the
-#     rumble motor of that test kernel was latched on from boot;
+#     rumble motor of that test kernel was latched on from boot. The device
+#     trees the boards' hooks copy in (buildroot/external.mk's
+#     LINUX_PLASTRON_INPUTS) too: those are not BR2_LINUX_KERNEL_CUSTOM_DTS_PATH,
+#     so until 2026-12-22 a change to one alone left the kernel as it was;
 #   - the .config itself (the defconfig and the fragments merged into it).
 #     A change to a package's option rebuilds that package; one to the
 #     toolchain or the architecture cannot be built over, and stops the build
@@ -253,7 +256,8 @@ plastron_fresh() {
 	eval "$(make -C "$out" -s --no-print-directory printvars QUOTED_VARS=YES \
 		VARS="BR2_GLOBAL_PATCH_DIR BR2_LINUX_KERNEL_PATCH BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE \
 		BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES BR2_LINUX_KERNEL_CUSTOM_DTS_PATH \
-		BR2_PACKAGE_BUSYBOX_CONFIG BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES" 2>/dev/null)"
+		BR2_PACKAGE_BUSYBOX_CONFIG BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES \
+		LINUX_PLASTRON_INPUTS" 2>/dev/null)"
 	# Buildroot's string options keep their quotes
 	for v in BR2_GLOBAL_PATCH_DIR BR2_LINUX_KERNEL_PATCH BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE \
 		BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES BR2_LINUX_KERNEL_CUSTOM_DTS_PATH \
@@ -266,7 +270,8 @@ plastron_fresh() {
 		case $pkg in
 		linux) grep -q '^BR2_LINUX_KERNEL=y' "$out/.config" || continue
 			now=$(plastron_fp ${BR2_LINUX_KERNEL_PATCH:-} ${BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE:-} \
-				${BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES:-} ${BR2_LINUX_KERNEL_CUSTOM_DTS_PATH:-}) ;;
+				${BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES:-} ${BR2_LINUX_KERNEL_CUSTOM_DTS_PATH:-} \
+				${LINUX_PLASTRON_INPUTS:-}) ;;
 		*) grep -q "^BR2_PACKAGE_$var=y" "$out/.config" || continue
 			extra=
 			[ "$pkg" = busybox ] && extra="${BR2_PACKAGE_BUSYBOX_CONFIG:-} ${BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES:-}"

@@ -58,6 +58,10 @@ endif
 # Copied in before every kernel build, not once after the source is patched:
 # as a post-patch hook an edit here never reached a rebuilt kernel (the LED
 # polarity fix, 2026-10-08), only one built from a fresh source tree.
+# What each board's hook copies in is also in LINUX_PLASTRON_INPUTS, as a
+# local package's outside files are in its <PKG>_PLASTRON_INPUTS: a
+# development build (scripts/build.sh) builds the kernel again when one of
+# them changes, which Buildroot does not watch either.
 define PX2_LINUX_ADD_DTS
 	cp $(BR2_EXTERNAL_PX2_PATH)/board/px2/dts/* $(@D)/arch/arm64/boot/dts/rockchip/
 	grep -q rk3326s-gkd-pixel2 $(@D)/arch/arm64/boot/dts/rockchip/Makefile || \
@@ -66,6 +70,7 @@ endef
 # Only for the Pixel 2's kernel: QEMU's builds none
 ifneq ($(findstring pixel2,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
 LINUX_PRE_BUILD_HOOKS += PX2_LINUX_ADD_DTS
+LINUX_PLASTRON_INPUTS += $(BR2_EXTERNAL_PX2_PATH)/board/px2/dts
 endif
 
 # The R36S's device trees (board/r36s/dts: ROCKNIX's and ZyperOS's over it),
@@ -86,6 +91,7 @@ define R36S_LINUX_ADD_DTS
 endef
 ifneq ($(findstring r36s,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
 LINUX_PRE_BUILD_HOOKS += R36S_LINUX_ADD_DTS
+LINUX_PLASTRON_INPUTS += $(BR2_EXTERNAL_PX2_PATH)/board/px2/dts/rk3326.dtsi $(BR2_EXTERNAL_PX2_PATH)/board/r36s/dts
 endif
 
 # The RG35XX SP's device trees (board/rg35xxsp/dts: ZyperOS's over ROCKNIX's
@@ -124,6 +130,7 @@ endef
 ifneq ($(findstring rg35xxsp,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
 $(LINUX_DIR)/.stamp_configured: | linux-firmware wireless-regdb
 LINUX_PRE_BUILD_HOOKS += RG35XXSP_LINUX_ADD_FILES
+LINUX_PLASTRON_INPUTS += $(BR2_EXTERNAL_PX2_PATH)/board/rg35xxsp/dts $(BR2_EXTERNAL_PX2_PATH)/../scripts/fetch-rg35xxsp-panels.sh
 endif
 # The GA36-MB's device trees (board/ga36/dts: goodluckOS's board files and
 # ZyperOS's tree for each panel), copied into mainline's 32-bit allwinner
@@ -138,6 +145,7 @@ define GA36_LINUX_ADD_DTS
 endef
 ifneq ($(findstring sun8i-a33-ga36,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
 LINUX_PRE_BUILD_HOOKS += GA36_LINUX_ADD_DTS
+LINUX_PLASTRON_INPUTS += $(BR2_EXTERNAL_PX2_PATH)/board/ga36/dts
 endif
 # The BatleXP G350's device trees (board/g350/dts: ROCKNIX's and ZyperOS's
 # over it), on the Pixel 2's rk3326.dtsi and the R36S's copy of ROCKNIX's
@@ -156,6 +164,7 @@ define G350_LINUX_ADD_DTS
 endef
 ifneq ($(findstring batlexp-g350,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
 LINUX_PRE_BUILD_HOOKS += G350_LINUX_ADD_DTS
+LINUX_PLASTRON_INPUTS += $(BR2_EXTERNAL_PX2_PATH)/board/px2/dts/rk3326.dtsi $(BR2_EXTERNAL_PX2_PATH)/board/r36s/dts/rk3326-gameconsole-r3xs.dtsi $(BR2_EXTERNAL_PX2_PATH)/board/g350/dts
 endif
 
 # The Brick's SDL2 draws through Imagination's EGL on the framebuffer, with
