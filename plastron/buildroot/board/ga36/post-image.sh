@@ -19,6 +19,10 @@ find "$D" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 rm -r "$D"
 
 [ -f "$BINARIES_DIR/zImage" ] || { echo "ga36 post-image: no zImage from the kernel build" >&2; exit 1; }
+# The kernel as Image, the name boot-slot.cmd loads from a slot and
+# scripts/release.sh puts in System Update's system pack (bootz takes the
+# zImage under any name)
+cp "$BINARIES_DIR/zImage" "$BINARIES_DIR/Image"
 for p in 1 2; do
 	dtb=$BINARIES_DIR/sun8i-a33-ga36-panel$p-zyperos.dtb
 	[ -f "$dtb" ] || { echo "ga36 post-image: no $(basename "$dtb") from the kernel build" >&2; exit 1; }

@@ -50,7 +50,7 @@ STAMP += -e PLASTRON_CLEAN=$(CLEAN) -e PLASTRON_DEV=$(filter 0 1,$(DEV))
 # on, and the build goes on with nothing waiting for it
 DOCKER_RUN := docker run --rm -t --init $(STAMP) -v $(CURDIR):/src:ro $(SOURCES) -v $(VOLUME):/work $(IMAGE)
 
-.PHONY: gauge-check charge-limit-check start-soc-check push all builder volume cores image base lib32 qemu sdk brick brick-fetch brick-inputs brick-kernel smartpro smartpro-kernel brick-bootloader smartpro-bootloader smartpros smartpros-fetch smartpros-inputs smartpros-kernel smartpros-bootloader brick-probe r36s r36s-kernel ga36 ga36-bootloader rg35xxsp rg35xxsp-kernel rg35xxsp-bootloader kernel-config kernel-config-check g350 g350-kernel bootloader shell linux-rebuild copy-out clean-output release release-pixel2 release-brick release-r36s release-g350 release-smartpros release-rg35xxsp release-qemu third-party third-party-r36s third-party-g350 third-party-smartpros third-party-rg35xxsp
+.PHONY: gauge-check charge-limit-check start-soc-check push all builder volume cores image base lib32 qemu sdk brick brick-fetch brick-inputs brick-kernel smartpro smartpro-kernel brick-bootloader smartpro-bootloader smartpros smartpros-fetch smartpros-inputs smartpros-kernel smartpros-bootloader brick-probe r36s r36s-kernel ga36 ga36-bootloader rg35xxsp rg35xxsp-kernel rg35xxsp-bootloader kernel-config kernel-config-check g350 g350-kernel bootloader shell linux-rebuild copy-out clean-output release release-pixel2 release-brick release-r36s release-g350 release-smartpros release-rg35xxsp release-ga36 release-qemu third-party third-party-r36s third-party-g350 third-party-smartpros third-party-rg35xxsp third-party-ga36
 
 all: image
 
@@ -438,6 +438,11 @@ third-party-rg35xxsp:
 	docker run --rm -v $(VOLUME):/work -v $(CURDIR):/src:ro $(IMAGE) python3 /src/scripts/third-party.py \
 		/work/release-output-rg35xxsp/legal-info/manifest.csv rg35xxsp > buildroot/board/rg35xxsp/third-party-packages.md
 
+# The GA36-MB's, from its release build (make release-ga36), on its own
+third-party-ga36:
+	docker run --rm -v $(VOLUME):/work -v $(CURDIR):/src:ro $(IMAGE) python3 /src/scripts/third-party.py \
+		/work/release-output-ga36/legal-info/manifest.csv ga36 > buildroot/board/ga36/third-party-packages.md
+
 # The TrimUI Smart Pro S's, from its release build (make release-smartpros),
 # on its own
 third-party-smartpros:
@@ -495,6 +500,19 @@ release-rg35xxsp: cores
 	@mkdir -p out
 	$(DOCKER_RUN) sh /src/scripts/release.sh $(VERSION) rg35xxsp > out/release-rg35xxsp.log 2>&1 || \
 		{ tail -30 out/release-rg35xxsp.log; exit 1; }
+
+# The GA36-MB's (ZyperOS's tools/release.sh, once config/devices carries
+# it): its kernel is built in Buildroot with the card, its boot loader is
+# committed (make ga36-bootloader), and its cores are the 32-bit ones, as
+# make ga36 takes them
+release-ga36:
+	@[ -d "$(GA36_VENDOR)/cores" ] || \
+		{ echo "no 32-bit cores in $(GA36_VENDOR): run ZyperOS's mk/build-armhf-cores.sh first" >&2; exit 1; }
+	@mkdir -p out
+	docker run --rm -t --init $(STAMP) -v $(CURDIR):/src:ro \
+		$(patsubst $(ZYPEROS_VENDOR):%,$(GA36_VENDOR):%,$(SOURCES)) -v $(VOLUME):/work $(IMAGE) \
+		sh /src/scripts/release.sh $(VERSION) ga36 > out/release-ga36.log 2>&1 || \
+		{ tail -30 out/release-ga36.log; exit 1; }
 
 # QEMU's image for a release, ZyperOS-v<VERSION>-qemu.tar.xz, and the
 # sources of what only it has, ZyperOS-v<VERSION>-qemu-sources.tar
